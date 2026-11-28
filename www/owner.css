@@ -49,3 +49,9 @@
 .pmh .pmh-grid label { display: flex; flex-direction: column; gap: 4px; }
 .pmh .pmh-grid label:has(> input[type=checkbox]) { flex-direction: row; align-items: center; }
 .pmh .pmh-models { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 12px; max-height: 260px; overflow: auto; }
+.pmh .pmh-tools .pmh-fx-tool { grid-column: span 5; }
+.pmh .pmh-fx-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.pmh .pmh-fx-list button { padding: 5px 2px; font-size: 12px; border: 1px solid var(--pmh-line); border-radius: 6px; background: #fff; cursor: pointer; }
+.pmh .pmh-fx-list button.on { background: var(--pmh-accent); border-color: var(--pmh-accent); font-weight: 700; }
+.pmh .pmh-fx-list button.flash { color: var(--pmh-bad); }
+.pmh #pmh-net-card label { display: block; margin: 6px 0; }

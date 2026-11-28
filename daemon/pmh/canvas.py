@@ -13,11 +13,13 @@ import re
 import threading
 import time
 
+from .effects import EFFECTS, FxContext
 from .layout import Layout
 
 HEX_RE = re.compile(r"^#?([0-9a-fA-F]{6})$")
 
-VISITOR_OPS = {"brush", "erase", "line", "rect", "ellipse", "star", "gradient", "model", "all", "clear"}
+VISITOR_OPS = {"brush", "erase", "line", "rect", "ellipse", "star", "gradient", "model", "all", "clear", "effect"}
+MAX_EFFECTS = 32
 OWNER_OPS = VISITOR_OPS | {"pixels", "anim"}
 
 MAX_OPS_PER_MESSAGE = 64
@@ -87,15 +89,22 @@ def _star_poly(cx, cy, r, points=5):
 
 
 class Layer:
-    """RGB + coverage per pixel. alpha 0 means "not painted, show through"."""
+    """RGB + coverage per pixel. alpha 0 means "not painted, show through".
+
+    A pixel can also carry an effect: fxmap[i] is a slot in ``fx`` (0 = none).
+    """
 
     def __init__(self, n: int):
         self.rgb = bytearray(n * 3)
         self.alpha = bytearray(n)
+        self.fxmap = bytearray(n)
+        self.fx: dict[int, dict] = {}
 
     def clear(self):
         self.rgb[:] = bytes(len(self.rgb))
         self.alpha[:] = bytes(len(self.alpha))
+        self.fxmap[:] = bytes(len(self.fxmap))
+        self.fx.clear()
 
     def any(self) -> bool:
         return any(self.alpha)
@@ -103,12 +112,36 @@ class Layer:
     def set(self, i, c):
         self.rgb[i * 3:i * 3 + 3] = bytes(c)
         self.alpha[i] = 1
+        self.fxmap[i] = 0
 
     def erase(self, i):
         self.alpha[i] = 0
+        self.fxmap[i] = 0
+
+    def add_fx(self, params: dict) -> int:
+        used = set(self.fxmap)
+        for k in [k for k in self.fx if k not in used]:
+            del self.fx[k]
+        for slot in range(1, MAX_EFFECTS + 1):
+            if slot not in self.fx:
+                self.fx[slot] = params
+                return slot
+        raise OpError("too many effects at once; clear some first")
+
+    def set_fx(self, i, slot):
+        self.alpha[i] = 1
+        self.fxmap[i] = slot
+
+    def has_fx(self) -> bool:
+        return bool(self.fx) and any(self.fxmap)
 
     def snapshot(self):
-        return {"rgb": base64.b64encode(bytes(self.rgb)).decode(), "alpha": base64.b64encode(bytes(self.alpha)).decode()}
+        return {
+            "rgb": base64.b64encode(bytes(self.rgb)).decode(),
+            "alpha": base64.b64encode(bytes(self.alpha)).decode(),
+            "fxmap": base64.b64encode(bytes(self.fxmap)).decode(),
+            "fx": {str(k): {**v, "c": list(v["c"]), "c2": list(v["c2"])} for k, v in self.fx.items()},
+        }
 
     def restore(self, d):
         rgb = base64.b64decode(d.get("rgb", ""))
@@ -116,6 +149,22 @@ class Layer:
         if len(rgb) == len(self.rgb) and len(al) == len(self.alpha):
             self.rgb[:] = rgb
             self.alpha[:] = al
+        self.fxmap[:] = bytes(len(self.fxmap))
+        self.fx.clear()
+        fm = base64.b64decode(d.get("fxmap", ""))
+        fx = d.get("fx") or {}
+        if len(fm) == len(self.fxmap) and isinstance(fx, dict):
+            for k, v in fx.items():
+                try:
+                    slot = int(k)
+                    if 1 <= slot <= MAX_EFFECTS and v.get("fx") in EFFECTS:
+                        self.fx[slot] = {"fx": v["fx"], "c": tuple(parse_color(v["c"])), "c2": tuple(parse_color(v["c2"])),
+                                         "speed": int(_num(v["speed"], 1, 100, "speed")),
+                                         "size": int(_num(v["size"], 1, 100, "size")),
+                                         "scale": float(_num(v.get("scale", 1.0), 0, 1, "scale"))}
+                except (ValueError, TypeError, KeyError, AttributeError):
+                    continue
+            self.fxmap[:] = bytes(b if b in self.fx else 0 for b in fm)
 
 
 class Animation:
@@ -155,6 +204,7 @@ class Canvas:
             self.base = Layer(n)
             self.visitor = Layer(n)
             self.anim: Animation | None = None
+            self.fxctx = FxContext(layout)
             self.version = 0
 
     # ----------------------------------------------------------------- compose
@@ -170,15 +220,37 @@ class Canvas:
                     if a[i]:
                         rgb[i * 3:i * 3 + 3] = f[i * 3:i * 3 + 3]
                         al[i] = 1
+            t = time.monotonic() if now is None else now
+            self._render_fx(self.base, rgb, t)
             v = self.visitor
             for i in range(len(al)):
                 if v.alpha[i]:
                     rgb[i * 3:i * 3 + 3] = v.rgb[i * 3:i * 3 + 3]
                     al[i] = 1
+            self._render_fx(v, rgb, t)
             return rgb, al
 
+    def _render_fx(self, layer: Layer, rgb: bytearray, t: float):
+        if not layer.fx:
+            return
+        ctx, fm, fx = self.fxctx, layer.fxmap, layer.fx
+        fns = {slot: EFFECTS[p["fx"]][0] for slot, p in fx.items()}
+        for i in range(len(fm)):
+            slot = fm[i]
+            if slot:
+                p = fx.get(slot)
+                if p is None:
+                    continue
+                r, g, b = fns[slot](t, i, ctx, p)
+                sc = p["scale"]
+                if sc < 1:
+                    r, g, b = int(r * sc), int(g * sc), int(b * sc)
+                rgb[i * 3] = r & 255
+                rgb[i * 3 + 1] = g & 255
+                rgb[i * 3 + 2] = b & 255
+
     def animating(self) -> bool:
-        return self.anim is not None
+        return self.anim is not None or self.base.has_fx() or self.visitor.has_fx()
 
     # --------------------------------------------------------------------- ops
     def apply(self, ops, *, owner: bool, allowed_models=None, max_brightness=255):
@@ -227,6 +299,32 @@ class Canvas:
                     for i in range(n):
                         if (allow is None or allow[i]) and hit(i):
                             layer.erase(i)
+                    continue
+                if t == "effect":
+                    name = op.get("fx")
+                    if name not in EFFECTS:
+                        raise OpError("unknown effect")
+                    if EFFECTS[name][2] and not owner:
+                        raise OpError("that effect is for the owner only")
+                    mi = op.get("m", -1)
+                    if not isinstance(mi, int) or isinstance(mi, bool) or not (-1 <= mi < len(lay.models)):
+                        raise OpError("bad model")
+                    params = {
+                        "fx": name,
+                        "c": tuple(parse_color(op.get("c", "#ffffff"))),
+                        "c2": tuple(parse_color(op.get("c2", "#000000"))),
+                        "speed": int(_num(op.get("speed", 50), 1, 100, "speed")),
+                        "size": int(_num(op.get("size", 50), 1, 100, "size")),
+                        "scale": scale,
+                    }
+                    targets = [i for i in range(n) if (mi < 0 or lay.model_of[i] == mi) and (allow is None or allow[i])]
+                    if not targets:
+                        continue
+                    for i in targets:  # free the slots these pixels used before
+                        layer.fxmap[i] = 0
+                    slot = layer.add_fx(params)
+                    for i in targets:
+                        layer.set_fx(i, slot)
                     continue
                 if t == "gradient":
                     c1, c2 = colour(op.get("c")), colour(op.get("c2"))

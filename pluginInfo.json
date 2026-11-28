@@ -3,15 +3,22 @@
 	"repoName": "fpp-paint-my-house",
 	"name": "Paint My House",
 	"author": "Ananta Acharya",
-	"description": "Paint your xLights layout live from a canvas. Owner mode with text and pictures; visitor mode on phones, gated by a rotating QR code or PIN, with timed turns and a queue.",
+	"description": "Paint your xLights layout live from a canvas, with animated effects. Owner mode adds text and pictures; visitors paint from their phones (home network or a free Cloudflare Tunnel address), gated by a rotating QR code or PIN, with timed turns.",
 	"homeURL": "https://github.com/anantaacharya/paintMyHome-fpp",
 	"srcURL": "https://github.com/anantaacharya/paintMyHome-fpp.git",
 	"bugURL": "https://github.com/anantaacharya/paintMyHome-fpp/issues",
 	"allowUpdates": 1,
 	"releaseNotesStyle": "gitHistory",
 	"privacy": {
-		"summary": "Runs a small web page on your network (port 8099) so visitors at your house can paint the lights with a code. Sends nothing to the internet.",
-		"sends": [],
+		"summary": "Runs a painting page for visitors on your home network (port 8099). If you turn on Internet access, it downloads Cloudflare's connector and sends visitors' page traffic through a Cloudflare Tunnel.",
+		"sends": [
+			{
+				"to": "Cloudflare (trycloudflare.com or your Cloudflare tunnel)",
+				"what": "visitors' painting page traffic, only when you turn on Internet access",
+				"why": "so people can paint from outside your network",
+				"alwaysOn": false
+			}
+		],
 		"collects": [
 			{
 				"what": "Visitor IP address and the name they type, shown in the owner's activity list",
@@ -22,10 +29,27 @@
 			}
 		],
 		"sensors": [],
-		"remoteAccess": "lan",
-		"systemChanges": [],
+		"remoteAccess": "tunnel",
+		"systemChanges": [
+			{
+				"kind": "download",
+				"what": "Downloads Cloudflare's cloudflared connector from GitHub when you press Install Cloudflare connector"
+			},
+			{
+				"kind": "tunnel",
+				"what": "Runs a Cloudflare Tunnel to the visitor page when Internet access is on (outbound only; no router ports opened)"
+			},
+			{
+				"kind": "network",
+				"what": "Serves the visitor painting page on port 8099 (home network, can be turned off)"
+			},
+			{
+				"kind": "core-settings",
+				"what": "Adds a PaintMyHouse entry to Pixel Overlay Models (config/model-overlays.json) when you press Create overlay model"
+			}
+		],
 		"closedCode": false,
-		"other": "Owner controls use FPP's own API routes (/api/plugin/fpp-paint-my-house/...), which are protected only as well as FPP's UI is: set an FPP UI password if others share your network. Creating the overlay model adds one entry to Pixel Overlay Models."
+		"other": "Owner controls use FPP's own API routes (/api/plugin/fpp-paint-my-house/...), which are protected only as well as FPP's UI is: set an FPP UI password if others share your network. A Cloudflare tunnel token, if you enter one, is stored on the device with owner-only file permissions."
 	},
 	"versions": [
 		{

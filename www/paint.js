@@ -110,6 +110,7 @@
     var bright = (opts.maxBrightness || 255) / 255;
     var state = {
       tool: "brush", color: "#ff2a2a", color2: "#2a6bff", size: 12, fill: true, enabled: true,
+      fx: "rainbow", fxSpeed: 50, fxSize: 50,
     };
     var view = { s: 1, ox: 0, oy: 0, dpr: 1 };
     var drag = null, queue = [], flushTimer = null, preview = null, overlayDraw = null;
@@ -189,6 +190,7 @@
     }
 
     function localApply(op) {
+      if (op.t === "effect") return; // effects are rendered by the server
       var c = hexToRgb(op.c), c2 = hexToRgb(op.c2);
       if (bright < 1) { c = c.map(function (v) { return Math.floor(v * bright); }); c2 = c2.map(function (v) { return Math.floor(v * bright); }); }
       if (op.t === "clear") { for (var i = 0; i < n; i++) if (!allowed || allowed[i]) alpha[i] = 0; return; }
@@ -239,6 +241,9 @@
       } else if (t === "fillmodel") {
         var px = nearestPixel(p);
         if (px >= 0) emit({ t: "model", m: L.model[px], c: state.color });
+      } else if (t === "effect") {
+        var pe = nearestPixel(p);
+        if (pe >= 0) emit(effectOp(L.model[pe]));
       } else {
         drag = { t: t, a: p };
       }
@@ -269,6 +274,10 @@
     }
     canvas.addEventListener("pointerup", end);
     canvas.addEventListener("pointercancel", function () { drag = null; preview = null; draw(); });
+
+    function effectOp(m) {
+      return { t: "effect", fx: state.fx, m: m, c: state.color, c2: state.color2, speed: state.fxSpeed, size: state.fxSize };
+    }
 
     function shapeOp(a, b) {
       var t = state.tool, w = Math.max(1, radius());
@@ -302,6 +311,7 @@
         if (r.length === rgb.length && a.length === alpha.length) { rgb.set(r); alpha.set(a); draw(); }
       },
       fillAll: function () { emit({ t: "all", c: state.color }); },
+      effectAll: function () { emit(effectOp(-1)); },
       clear: function () { emit({ t: "clear" }); },
       sendRaw: function (ops) { return opts.send(ops); },
     };

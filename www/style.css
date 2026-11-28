@@ -47,3 +47,11 @@ body.painting #app { height: 100%; }
 .size input { flex: 1; }
 .chk { display: flex; align-items: center; gap: 6px; }
 @media (min-width: 640px) { .tools { grid-template-columns: repeat(8, 1fr); } }
+.tools .fx-tool { grid-column: span 4; }
+.fx-panel { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px; }
+.fx-panel p { margin: 0 0 8px; font-size: 14px; }
+.fx-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 8px; }
+.fx-list button { padding: 8px 4px; font-size: 13px; }
+@media (min-width: 640px) { .tools .fx-tool { grid-column: span 8; } .fx-list { grid-template-columns: repeat(6, 1fr); } }
+.fx-panel .row { flex-direction: column; align-items: stretch; gap: 6px; margin-bottom: 8px; }
+.fx-panel .size { min-width: 0; }

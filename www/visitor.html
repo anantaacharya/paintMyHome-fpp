@@ -60,11 +60,21 @@
         <button data-tool="ellipse" title="Circle">Circle</button>
         <button data-tool="star" title="Star">Star</button>
         <button data-tool="gradient" title="Gradient">Fade</button>
+        <button data-tool="effect" title="Animated effects" class="fx-tool">Effects ✨</button>
+      </div>
+      <div id="fx-panel" class="fx-panel" hidden>
+        <p class="muted">Pick an effect, then tap a prop — or use it on the whole house.</p>
+        <div id="fx-list" class="fx-list"></div>
+        <div class="row">
+          <label class="size">Speed <input type="range" id="fx-speed" min="1" max="100" value="50"></label>
+          <label class="size">Size <input type="range" id="fx-size" min="1" max="100" value="50"></label>
+        </div>
+        <button id="fx-all" class="primary">Whole house</button>
       </div>
       <div class="swatches" id="swatches"></div>
       <div class="row">
         <label class="color">Color <input type="color" id="color" value="#ff2a2a"></label>
-        <label class="color" id="color2-wrap" hidden>to <input type="color" id="color2" value="#2a6bff"></label>
+        <label class="color" id="color2-wrap" hidden>and <input type="color" id="color2" value="#2a6bff"></label>
         <label class="size">Size <input type="range" id="size" min="4" max="60" value="14"></label>
         <label class="chk"><input type="checkbox" id="fill" checked> Solid</label>
       </div>

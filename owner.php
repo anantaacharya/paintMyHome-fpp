@@ -40,6 +40,7 @@ $pmhBase = 'plugin.php?plugin=fpp-paint-my-house&nopage=1&file=';
             <button data-tool="gradient">Fade</button>
             <button data-tool="text">Text</button>
             <button data-tool="image">Picture</button>
+            <button data-tool="effect" class="pmh-fx-tool">Effects ✨</button>
           </div>
           <div class="pmh-row">
             <label>Color <input type="color" id="pmh-color" value="#ff2a2a"></label>
@@ -47,6 +48,17 @@ $pmhBase = 'plugin.php?plugin=fpp-paint-my-house&nopage=1&file=';
             <label class="pmh-grow">Size <input type="range" id="pmh-size" min="2" max="80" value="14"></label>
             <label><input type="checkbox" id="pmh-fill" checked> Solid</label>
           </div>
+        </div>
+
+        <div class="pmh-group" id="pmh-fx-panel" hidden>
+          <h4>Effects</h4>
+          <div id="pmh-fx-list" class="pmh-fx-list"></div>
+          <div class="pmh-row">
+            <label class="pmh-grow">Speed <input type="range" id="pmh-fx-speed" min="1" max="100" value="50"></label>
+            <label class="pmh-grow">Size <input type="range" id="pmh-fx-size" min="1" max="100" value="50"></label>
+          </div>
+          <div class="pmh-row"><button id="pmh-fx-all">Whole house</button></div>
+          <p class="pmh-muted">Uses Color and "to" color. Tap a prop to apply. Painting over a pixel replaces its effect. Strobe and Police are owner-only.</p>
         </div>
 
         <div class="pmh-group" id="pmh-text-panel" hidden>
@@ -159,6 +171,31 @@ $pmhBase = 'plugin.php?plugin=fpp-paint-my-house&nopage=1&file=';
         <h3>In line</h3>
         <ol id="pmh-queue" class="pmh-list"></ol>
         <button id="pmh-clear-queue">Clear the line</button>
+      </div>
+
+      <div class="pmh-card" id="pmh-net-card">
+        <h3>Internet access</h3>
+        <p class="pmh-muted">Let people paint from anywhere through a free Cloudflare Tunnel. Nothing is opened on your router.</p>
+        <label>Mode
+          <select id="pmh-tunnel-mode">
+            <option value="off">Off — home network only</option>
+            <option value="quick">Quick tunnel — free random https address</option>
+            <option value="token">My Cloudflare tunnel — fixed address</option>
+          </select>
+        </label>
+        <div id="pmh-tunnel-token-wrap" hidden>
+          <label>Tunnel token <input type="password" id="pmh-tunnel-token" class="pmh-input" autocomplete="off" placeholder="paste from Cloudflare (leave blank to keep)"></label>
+          <label>Public hostname <input type="text" id="pmh-tunnel-host" class="pmh-input" placeholder="paint.example.com"></label>
+        </div>
+        <label><input type="checkbox" id="pmh-visitor-lan"> Also allow visitors on my home network</label>
+        <div class="pmh-row">
+          <button id="pmh-tunnel-save">Apply</button>
+          <button id="pmh-cf-install">Install Cloudflare connector</button>
+          <button id="pmh-tunnel-restart">Restart tunnel</button>
+        </div>
+        <p id="pmh-tunnel-state" class="pmh-state"></p>
+        <p class="pmh-muted" id="pmh-tunnel-url"></p>
+        <p class="pmh-muted" id="pmh-tunnel-msg"></p>
       </div>
 
       <div class="pmh-card pmh-wide">

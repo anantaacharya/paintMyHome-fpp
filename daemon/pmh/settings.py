@@ -35,6 +35,9 @@ DEFAULTS = {
     "visitor_end": "clear",  # "clear" or "keep" the visitor's painting when their time ends
     "model_name": "PaintMyHouse",
     "startup_look": "",
+    "tunnel_mode": "off",  # off | quick | token
+    "tunnel_hostname": "",
+    "visitor_lan": True,  # False: visitor page only reachable through the tunnel
 }
 
 # field -> validator returning the cleaned value or raising ValueError
@@ -93,6 +96,12 @@ def _look_name(v):
     raise ValueError("bad look name")
 
 
+def _hostname(v):
+    if v == "" or (isinstance(v, str) and len(v) < 200 and re.fullmatch(r"(?:[A-Za-z0-9-]{1,63}\.)+[A-Za-z]{2,63}", v)):
+        return v.lower()
+    raise ValueError("expected a hostname like paint.example.com")
+
+
 VALIDATORS = {
     "visitor_enabled": _bool,
     "visitor_port": _int(1024, 65535),
@@ -113,9 +122,12 @@ VALIDATORS = {
     "visitor_end": _choice("clear", "keep"),
     "model_name": _model_name,
     "startup_look": _look_name,
+    "tunnel_mode": _choice("off", "quick", "token"),
+    "tunnel_hostname": _hostname,
+    "visitor_lan": _bool,
 }
 
-RESTART_KEYS = {"visitor_port", "admin_port", "model_name"}
+RESTART_KEYS = {"visitor_port", "admin_port", "model_name", "visitor_lan"}
 
 
 class Settings:

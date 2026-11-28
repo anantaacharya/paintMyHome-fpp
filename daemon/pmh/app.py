@@ -18,6 +18,8 @@ from .canvas import Canvas, OpError
 from .layout import load_layout
 from .overlay import OverlayWriter, build_frame
 from .settings import Settings
+from .tunnel import TunnelManager
+from .effects import effect_list
 
 log = logging.getLogger("pmh")
 LOOK_RE = re.compile(r"^[A-Za-z0-9 _\-]{1,40}$")
@@ -57,6 +59,12 @@ class App:
         self.events = collections.deque(maxlen=200)
         self.changed = threading.Condition()
         self._stop = threading.Event()
+        # global brake on code guessing from many addresses (internet exposure)
+        self._fail_times: collections.deque = collections.deque(maxlen=200)
+        self._global_pause_until = 0.0
+
+        self.tunnel = TunnelManager(data_dir)
+        self.tunnel.configure(self.settings["tunnel_mode"], self.settings["visitor_port"])
 
         if self.settings["startup_look"]:
             try:
@@ -128,6 +136,9 @@ class App:
         wait = self.lockout.locked_for(ip)
         if wait:
             raise JoinError("Too many wrong codes. Try again later.", 429, wait)
+        if time.time() < self._global_pause_until:
+            raise JoinError("Lots of wrong codes right now — try again in a minute.", 429,
+                            int(self._global_pause_until - time.time()) + 1)
         if not self.join_limiter.allow(ip):
             raise JoinError("Slow down a little and try again.", 429, 30)
         s = self.settings
@@ -135,6 +146,13 @@ class App:
             raise JoinError("Painting is closed right now.", 403)
         if not self.check_credentials(code, pin):
             self.lockout.fail(ip)
+            now = time.time()
+            self._fail_times.append(now)
+            recent = sum(1 for t in self._fail_times if t > now - 60)
+            if recent > 30:
+                self._global_pause_until = now + 60
+                self._fail_times.clear()
+                self.log_event("deny", "many wrong codes from many addresses: joining paused for 60 s")
             self.log_event("deny", f"bad code from {ip}")
             raise JoinError("That code didn't work. Check the sign and try again.", 403)
         self.lockout.success(ip)
@@ -272,6 +290,13 @@ class App:
             elif action == "reload_layout":
                 self.reload_layout()
                 res["count"] = self.layout.count
+            elif action == "install_cloudflared":
+                res["version"] = self.tunnel.install()
+                self.log_event("owner", f"installed Cloudflare connector ({res['version']})")
+                self.tunnel.restart()
+            elif action == "restart_tunnel":
+                self.tunnel.restart()
+                self.log_event("owner", "restarted the tunnel")
             elif action == "install_model":
                 res.update(self.overlay.install_model())
                 self.log_event("owner", "installed overlay model; restart fppd to load it")
@@ -317,7 +342,40 @@ class App:
             "overlayError": self.overlay.last_error,
             "events": list(self.events)[-50:],
             "looks": self.list_looks(),
+            "tunnel": self.tunnel.status(),
+            "joinBase": self.public_join_base(),
+            "effects": effect_list(owner=True),
         }
+
+    def public_join_base(self) -> str:
+        """Best public address for the QR; "" means use the LAN address."""
+        s = self.settings
+        if s["public_url"]:
+            return s["public_url"].rstrip("/")
+        if s["tunnel_mode"] == "quick" and self.tunnel.url:
+            return self.tunnel.url
+        if s["tunnel_mode"] == "token" and s["tunnel_hostname"]:
+            return "https://" + s["tunnel_hostname"]
+        return ""
+
+    def update_settings(self, changes: dict) -> list[str]:
+        if not isinstance(changes, dict):
+            raise ValueError("expected an object")
+        changes = dict(changes)
+        if "tunnel_token" in changes:
+            tok = changes.pop("tunnel_token")
+            if not isinstance(tok, str):
+                raise ValueError(json.dumps({"tunnel_token": "expected text"}))
+            try:
+                self.tunnel.set_token(tok.strip())
+            except ValueError as e:
+                raise ValueError(json.dumps({"tunnel_token": str(e)})) from e
+            if self.settings["tunnel_mode"] == "token" and "tunnel_mode" not in changes:
+                self.tunnel.restart()
+        restart = self.settings.update(changes) if changes else []
+        self.tunnel.configure(self.settings["tunnel_mode"], self.settings["visitor_port"])
+        self.notify()
+        return restart
 
     # ------------------------------------------------------------------ looks
     def _look_path(self, name: str) -> str:
@@ -355,30 +413,51 @@ class App:
         os.remove(self._look_path(name))
 
     # ----------------------------------------------------------- frame export
+    def _cache_frame(self, rgb, al):
+        r64, a64 = base64.b64encode(bytes(rgb)).decode(), base64.b64encode(bytes(al)).decode()
+        with self.lock:
+            old = getattr(self, "_frame", None)
+            if old and old["rgb"] == r64 and old["alpha"] == a64:
+                return  # unchanged: keep the version so pollers don't refetch
+            self._frame_seq = getattr(self, "_frame_seq", 0) + 1
+            self._frame = {"v": self._frame_seq, "rgb": r64, "alpha": a64}
+
     def frame_b64(self) -> dict:
-        rgb, al = self.canvas.composite()
-        return {"v": self.canvas.version, "rgb": base64.b64encode(bytes(rgb)).decode(),
-                "alpha": base64.b64encode(bytes(al)).decode()}
+        """Latest rendered frame (cached by the render loop)."""
+        f = getattr(self, "_frame", None)
+        if f is None:
+            rgb, al = self.canvas.composite()
+            self._cache_frame(rgb, al)
+            f = self._frame
+        return f
 
     # ------------------------------------------------------------ render loop
     def render_loop(self):
         last_version = -1
         last_push = 0.0
+        period = 0.05  # 20 fps; drops to 10 fps if rendering is slow
         while not self._stop.is_set():
             self.tick()
-            now = time.monotonic()
+            t0 = time.monotonic()
             animating = self.canvas.animating()
-            if self.canvas.version != last_version or animating or now - last_push > 2.0:
+            if self.canvas.version != last_version or animating or t0 - last_push > 2.0:
                 last_version = self.canvas.version
                 rgb, al = self.canvas.composite()
+                self._cache_frame(rgb, al)
                 active = any(al)
                 frame = build_frame(self.layout, rgb, al, self.overlay.start, self.overlay.count) if active else b""
                 self.overlay.write(frame, active, self.settings["background"] == "black")
-                last_push = now
-            time.sleep(0.05 if animating else 0.1)
+                last_push = t0
+            took = time.monotonic() - t0
+            if animating:
+                period = 0.1 if took > 0.04 else 0.05
+                time.sleep(max(0.005, period - took))
+            else:
+                time.sleep(0.1)
 
     def stop(self):
         self._stop.set()
+        self.tunnel.stop()
         try:
             self.overlay.write(b"", False, False)
         except Exception:  # noqa: BLE001

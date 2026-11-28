@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import json
 import logging
 import os
@@ -22,11 +23,11 @@ from urllib.parse import parse_qs, urlsplit
 
 from .app import App, JoinError
 from .canvas import OpError
+from .effects import effect_list
 
 log = logging.getLogger("pmh.http")
 
 MAX_VISITOR_BODY = 64 * 1024
-EVENT_STREAMS = threading.BoundedSemaphore(64)  # cap long-lived SSE threads
 MAX_ADMIN_BODY = 40 * 1024 * 1024
 COOKIE = "pmh_s"
 DEVICE_COOKIE = "pmh_d"
@@ -95,9 +96,26 @@ class _Base(BaseHTTPRequestHandler):
 
 
 # =============================================================== visitor server
+LOCAL_PEERS = ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+
 class VisitorHandler(_Base):
+    def _via_tunnel(self) -> bool:
+        """Request arrived through cloudflared running on this box."""
+        return (self.client_address[0] in LOCAL_PEERS and self.app.settings["tunnel_mode"] != "off"
+                and bool(self.headers.get("CF-Connecting-IP")))
+
     def _ip(self):
+        if self._via_tunnel():
+            v = (self.headers.get("CF-Connecting-IP") or "").strip()
+            try:
+                return str(ipaddress.ip_address(v))
+            except ValueError:
+                pass
         return self.client_address[0]
+
+    def _cookie_attrs(self):
+        return "Path=/; HttpOnly; SameSite=Strict" + ("; Secure" if self._via_tunnel() else "")
 
     def _cookies(self):
         c = cookies.SimpleCookie()
@@ -128,13 +146,18 @@ class VisitorHandler(_Base):
             return False
         origin = self.headers.get("Origin")
         if origin:
-            host = self.headers.get("Host", "")
-            return urlsplit(origin).netloc == host
+            o = urlsplit(origin).netloc.lower()
+            if o == self.headers.get("Host", "").lower():
+                return True
+            if self._via_tunnel():
+                base = self.app.public_join_base()
+                return bool(base) and o == urlsplit(base).netloc.lower()
+            return False
         return True
 
     # ---------------------------------------------------------------- GET
     def do_GET(self):
-        if not self._rate_ok(0.5):
+        if not self._rate_ok(0.25):
             return
         path = urlsplit(self.path).path
         if path in STATIC:
@@ -155,12 +178,25 @@ class VisitorHandler(_Base):
             allowed = self.app.settings["allowed_models"]
             d["allowedModels"] = allowed
             d["maxBrightness"] = self.app.settings["visitor_max_brightness"]
+            d["effects"] = effect_list(owner=False)
             return self.send_json(d)
-        if path == "/api/frame":
-            return self.send_json(self.app.frame_b64())
-        if path == "/api/events":
-            return self._events(sess.token)
+        if path == "/api/poll":
+            return self._poll(sess.token)
         self.send_error_json("Not found", 404)
+
+    def _poll(self, token):
+        """Status plus the frame if it changed since ?v= (works through any proxy)."""
+        q = parse_qs(urlsplit(self.path).query)
+        try:
+            have = int(q.get("v", ["-1"])[0])
+        except ValueError:
+            have = -1
+        out = {"status": self.app.visitor_status(token)}
+        fr = self.app.frame_b64()
+        if fr["v"] != have:
+            out["frame"] = fr
+        out["animating"] = self.app.canvas.animating()
+        return self.send_json(out)
 
     def _static(self, name, ctype):
         p = os.path.join(self.www_dir, name)
@@ -176,47 +212,9 @@ class VisitorHandler(_Base):
         self.send_header("Content-Length", str(len(body)))
         if not self._device():
             dev = secrets.token_urlsafe(18)
-            self.send_header("Set-Cookie", f"{DEVICE_COOKIE}={dev}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict")
+            self.send_header("Set-Cookie", f"{DEVICE_COOKIE}={dev}; Max-Age=31536000; {self._cookie_attrs()}")
         self.end_headers()
         self.wfile.write(body)
-
-    def _events(self, token):
-        """Server-sent events: status every ~0.5 s, frames when they change."""
-        if not EVENT_STREAMS.acquire(blocking=False):
-            return self.send_error_json("Busy, try again", 503, 5)
-        try:
-            self._events_inner(token)
-        finally:
-            EVENT_STREAMS.release()
-
-    def _events_inner(self, token):
-        self.send_response(200)
-        for k, v in SECURITY_HEADERS.items():
-            self.send_header(k, v)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Connection", "close")
-        self.end_headers()
-        self.close_connection = True
-        last_v = -1
-        last_frame = 0.0
-        frame_interval = 0.2 if self.app.layout.count < 10000 else 0.5
-        deadline = time.time() + 15 * 60
-        try:
-            while time.time() < deadline:
-                st = self.app.visitor_status(token)
-                self.wfile.write(b"event: status\ndata: " + json.dumps(st).encode() + b"\n\n")
-                now = time.monotonic()
-                if (self.app.canvas.version != last_v or self.app.canvas.animating()) and now - last_frame >= frame_interval:
-                    fr = self.app.frame_b64()
-                    last_v, last_frame = fr["v"], now
-                    self.wfile.write(b"event: frame\ndata: " + json.dumps(fr).encode() + b"\n\n")
-                self.wfile.flush()
-                if st["state"] == "none":
-                    break
-                with self.app.changed:
-                    self.app.changed.wait(0.5)
-        except (BrokenPipeError, ConnectionResetError, OSError):
-            pass
 
     # --------------------------------------------------------------- POST
     def do_POST(self):
@@ -237,7 +235,7 @@ class VisitorHandler(_Base):
                 pin = str(body.get("pin", ""))[:32].strip()
                 nick = str(body.get("nick", ""))[:40]
                 sess = self.app.join(self._ip(), self._device(), code, pin, nick)
-                ck = f"{COOKIE}={sess.token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=7200"
+                ck = f"{COOKIE}={sess.token}; Max-Age=7200; {self._cookie_attrs()}"
                 return self.send_json({"ok": True, **self.app.visitor_status(sess.token)},
                                       extra_headers={"Set-Cookie": ck})
             sess = self.app.sessions.get(self._token())
@@ -251,7 +249,7 @@ class VisitorHandler(_Base):
             if path == "/api/leave":
                 self.app.leave(sess.token)
                 return self.send_json({"ok": True}, extra_headers={
-                    "Set-Cookie": f"{COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"})
+                    "Set-Cookie": f"{COOKIE}=; Max-Age=0; {self._cookie_attrs()}"})
             return self.send_error_json("Not found", 404)
         except JoinError as e:
             return self.send_error_json(str(e), e.status, e.retry_after)
@@ -288,8 +286,7 @@ class AdminHandler(_Base):
             if method == "GET" and path == "/admin/model":
                 return self.send_json(self.app.overlay.model_status())
             if method == "PUT" and path == "/admin/settings":
-                restart = self.app.settings.update(body)
-                self.app.notify()
+                restart = self.app.update_settings(body)
                 return self.send_json({"ok": True, "restartDaemon": restart, "settings": self.app.settings.public()})
             if method == "POST" and path == "/admin/paint":
                 self.app.owner_paint(body.get("ops") if isinstance(body, dict) else None)
@@ -324,7 +321,9 @@ class AdminHandler(_Base):
         self._route("PUT")
 
 
-def make_servers(app: App, www_dir: str, visitor_host="0.0.0.0"):
+def make_servers(app: App, www_dir: str, visitor_host=None):
+    if visitor_host is None:
+        visitor_host = "0.0.0.0" if app.settings["visitor_lan"] else "127.0.0.1"
     VisitorHandler.app = AdminHandler.app = app
     VisitorHandler.www_dir = www_dir
     vs = ThreadingHTTPServer((visitor_host, app.settings["visitor_port"]), VisitorHandler)

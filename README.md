@@ -3,7 +3,9 @@
 Paint your xLights layout live from a canvas, and let visitors at your house take timed turns painting the lights from their phones.
 
 - **Owner mode** (inside FPP's UI): brush, eraser, fill-a-prop, line, box, circle, star, fade, plus **text** (still or scrolling, solid/rainbow/fade) and **pictures** (PNG/JPEG/WebP, animated GIF). Save and load *looks*, choose a look to load at startup, and release the lights back to the show.
-- **Visitor mode** (a phone page on port 8099): the same painting tools except text and pictures. Visitors get in through a **rotating code/QR sign** and/or a **static PIN**, wait in a queue, paint for a set time, and the show takes over again when their turn ends.
+- **Effects**: 14 animated, WLED-style effects (rainbow, waves, chase, meteor, twinkle, sparkle, fire, candy cane, snowfall, …) mapped onto the real layout. Visitors get all but the flashing ones (strobe, police).
+- **Internet access**: a free **Cloudflare Tunnel** (quick `trycloudflare.com` address, or your own hostname with a tunnel token) so visitors don't have to join your Wi-Fi. Outbound only, no router ports.
+- **Visitor mode** (a phone page on port 8099 and/or the tunnel address): the same painting tools except text and pictures. Visitors get in through a **rotating code/QR sign** and/or a **static PIN**, wait in a queue, paint for a set time, and the show takes over again when their turn ends.
 
 Painted pixels go to FPP through a **Pixel Overlay Model** in *TransparentRGB* mode, so anything that isn't painted keeps playing your sequence.
 
@@ -16,7 +18,7 @@ Painted pixels go to FPP through a **Pixel Overlay Model** in *TransparentRGB* m
            proxies with admin token┘
 ```
 
-* `daemon/` – Python 3, standard library only. `layout.py` reads `config/virtualdisplaymap` (written by xLights); `canvas.py` rasterizes shapes by hit-testing each real pixel position; `overlay.py` maps pixels to channels and writes the overlay model; `app.py` holds the queue, timers and looks; `server.py` is the visitor and admin HTTP layer.
+* `daemon/` – Python 3, standard library only. `effects.py` holds the animated effects; `tunnel.py` runs cloudflared. `layout.py` reads `config/virtualdisplaymap` (written by xLights); `canvas.py` rasterizes shapes by hit-testing each real pixel position; `overlay.py` maps pixels to channels and writes the overlay model; `app.py` holds the queue, timers and looks; `server.py` is the visitor and admin HTTP layer.
 * The overlay model is of type *Channel*, one horizontal string, 3 channels per node, spanning the layout's lowest to highest channel. For that shape FPP's channel map is the identity, so each layout pixel is written at `channel − StartChannel`, whatever the prop's wiring.
 * `api.php` adds the owner routes under `/api/plugin/fpp-paint-my-house/` and forwards them to the daemon's admin port, which only listens on 127.0.0.1 and also checks a token kept in `plugindata/fpp-paint-my-house/admin.token`.
 
@@ -24,6 +26,7 @@ Painted pixels go to FPP through a **Pixel Overlay Model** in *TransparentRGB* m
 
 | Threat | Mitigation |
 |---|---|
+| Internet exposure | Optional Cloudflare Tunnel (HTTPS, no inbound ports); real visitor IP from `CF-Connecting-IP`, trusted only from the local cloudflared; `Secure` cookies; global pause when many addresses guess codes; tunnel token stored 0600 and never returned by the API |
 | Someone off-site joins | Rotating 6-digit HMAC code (current + previous window), shown on the QR sign; optional PBKDF2-hashed PIN; owner can reset the secret, which signs everyone out |
 | Code guessing | 5 failures → 5-minute lockout per IP; join attempts rate-limited per IP; 1-in-a-million guess odds per try |
 | Visitor reaching FPP | Visitor server is a separate process and port with only visitor routes; never proxies to FPP; strict CSP, no framing |

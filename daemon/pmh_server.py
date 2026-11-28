@@ -27,7 +27,7 @@ def main():
     ap.add_argument("--www", default=os.path.join(os.path.dirname(here), "www"))
     ap.add_argument("--shm-dir", default="/dev/shm")
     ap.add_argument("--log", default=os.path.join(media, "logs", PLUGIN + ".log"))
-    ap.add_argument("--host", default="0.0.0.0")
+    ap.add_argument("--host", default=None, help="visitor bind address (default from settings)")
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
 

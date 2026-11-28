@@ -2,7 +2,7 @@
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
   var screens = ["loading", "closed", "join", "queue", "paint", "bye"];
-  var painter = null, es = null, current = "loading", wasActive = false, lastFrame = null;
+  var painter = null, polling = false, pollTimer = null, frameV = -1, animating = false, current = "loading", wasActive = false, lastFrame = null, fails = 0;
   var SWATCHES = ["#ff2a2a", "#ff8a00", "#ffd400", "#2ad04b", "#00c8ff", "#2a6bff", "#9b3cff", "#ff3cc8", "#ffffff", "#ffb36b"];
 
   function show(name) {
@@ -45,28 +45,34 @@
       if (current !== "queue") show("queue");
     } else {
       $("timer").hidden = true;
-      if (es) { es.close(); es = null; }
+      stopPolling();
       if (wasActive) { wasActive = false; show("bye"); } else if (current === "queue" || current === "paint") show("bye");
     }
   }
 
+  // Poll instead of a live stream: works through Cloudflare and any proxy.
   function connect() {
-    if (es) es.close();
-    es = new EventSource("/api/events");
-    es.addEventListener("status", function (e) { onStatus(JSON.parse(e.data)); });
-    es.addEventListener("frame", function (e) {
-      lastFrame = JSON.parse(e.data);
-      if (painter) painter.setFrame(lastFrame);
+    if (polling) return;
+    polling = true; fails = 0;
+    tick();
+  }
+  function stopPolling() { polling = false; clearTimeout(pollTimer); }
+  function tick() {
+    if (!polling) return;
+    api("/api/poll?v=" + frameV).then(function (r) {
+      if (r._status === 401) { onStatus({ state: "none" }); return; }
+      if (r._status !== 200) throw new Error("poll " + r._status);
+      fails = 0;
+      animating = !!r.animating;
+      if (r.frame) { frameV = r.frame.v; lastFrame = r.frame; if (painter) painter.setFrame(lastFrame); }
+      onStatus(r.status);
+    }).catch(function () { fails++; }).then(function () {
+      if (!polling) return;
+      var wait = current === "paint" ? (animating ? 200 : 400) : 1000;
+      if (document.hidden) wait = 3000;
+      if (fails) wait = Math.min(15000, 1000 * Math.pow(2, fails));
+      pollTimer = setTimeout(tick, wait);
     });
-    es.onerror = function () {
-      // the server closes the stream when our turn ends; check where we stand
-      setTimeout(function () {
-        api("/api/status").then(function (st) {
-          if (st.state === "active" || st.state === "queued") connect(); else onStatus(st);
-        });
-      }, 1500);
-      es.close(); es = null;
-    };
   }
 
   function startPainting() {
@@ -106,7 +112,8 @@
       b.addEventListener("click", function () {
         st.tool = b.dataset.tool;
         Array.prototype.forEach.call($("tools").children, function (x) { x.classList.toggle("on", x === b); });
-        $("color2-wrap").hidden = st.tool !== "gradient";
+        $("color2-wrap").hidden = st.tool !== "gradient" && st.tool !== "effect";
+        $("fx-panel").hidden = st.tool !== "effect";
       });
     });
     $("color").addEventListener("input", function (e) { st.color = e.target.value; mark(); });
@@ -117,6 +124,21 @@
     $("all").addEventListener("click", function () { painter.fillAll(); });
     $("clear").addEventListener("click", function () { painter.clear(); });
     $("done").addEventListener("click", leave);
+    // effects
+    var fxBox = $("fx-list");
+    (painter.layout.effects || []).forEach(function (fx, k) {
+      var b = document.createElement("button");
+      b.textContent = fx.label; b.dataset.fx = fx.id;
+      if (k === 0) { b.classList.add("on"); st.fx = fx.id; }
+      b.addEventListener("click", function () {
+        st.fx = fx.id;
+        Array.prototype.forEach.call(fxBox.children, function (x) { x.classList.toggle("on", x === b); });
+      });
+      fxBox.appendChild(b);
+    });
+    $("fx-speed").addEventListener("input", function (e) { st.fxSpeed = +e.target.value; });
+    $("fx-size").addEventListener("input", function (e) { st.fxSize = +e.target.value; });
+    $("fx-all").addEventListener("click", function () { painter.effectAll(); });
   }
 
   function leave() {
@@ -153,7 +175,7 @@
       show("join");
       // QR code already carried the code: join in one tap
       if (c && st.needCode) $("nick").focus();
-    }).catch(function () { $("closed-msg").textContent = "Can't reach the lights. Are you on the right Wi-Fi?"; show("closed"); });
+    }).catch(function () { $("closed-msg").textContent = "Can't reach the lights right now. Try again in a moment."; show("closed"); });
   }
   boot();
 })();

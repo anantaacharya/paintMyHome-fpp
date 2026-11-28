@@ -22,7 +22,7 @@
     fetch("/api/plugin/fpp-paint-my-house/status", { credentials: "same-origin" })
       .then(function (r) { return r.json(); })
       .then(function (s) {
-        var st = s.settings, base = st.public_url || ("http://" + location.hostname + ":" + st.visitor_port);
+        var st = s.settings, base = s.joinBase || ("http://" + location.hostname + ":" + st.visitor_port);
         $("url").textContent = base.replace(/^https?:\/\//, "");
         $("closed").hidden = s.visitorsOpen;
         $("closed").textContent = s.closedReason;

@@ -35,7 +35,7 @@
   // --------------------------------------------------------------- status
   function joinBase() {
     var s = status.settings;
-    return s.public_url || ("http://" + location.hostname + ":" + s.visitor_port);
+    return status.joinBase || ("http://" + location.hostname + ":" + s.visitor_port);
   }
 
   function renderStatus() {
@@ -75,8 +75,52 @@
     if (status.overlayError) problems.push("FPP overlay: " + status.overlayError);
     alertMsg(problems.join(" "), problems.length ? "warn" : "");
 
+    buildFx(status.effects);
+    renderTunnel();
     if (!settingsLoaded) fillSettings();
   }
+
+  var tunnelFormLoaded = false;
+  function renderTunnel() {
+    var t = status.tunnel || {}, s = status.settings;
+    if (!tunnelFormLoaded) {
+      $("pmh-tunnel-mode").value = s.tunnel_mode;
+      $("pmh-tunnel-host").value = s.tunnel_hostname || "";
+      $("pmh-visitor-lan").checked = !!s.visitor_lan;
+      tunnelFormLoaded = true;
+    }
+    $("pmh-tunnel-token-wrap").hidden = $("pmh-tunnel-mode").value !== "token";
+    $("pmh-tunnel-token").placeholder = t.tokenSet ? "token saved (paste to replace)" : "paste from Cloudflare";
+    $("pmh-cf-install").textContent = t.binaryInstalled ? "Update Cloudflare connector" : "Install Cloudflare connector";
+    var label = { stopped: "Off", starting: "Connecting…", up: "Online", error: "Problem" }[t.state] || t.state;
+    $("pmh-tunnel-state").textContent = s.tunnel_mode === "off" ? "Off — visitors must be on your network" : label + (t.error ? " — " + t.error : "");
+    $("pmh-tunnel-state").className = "pmh-state " + (t.state === "up" ? "ok" : s.tunnel_mode === "off" ? "" : "off");
+    $("pmh-tunnel-url").textContent = status.joinBase ? "Public address: " + status.joinBase + "/" : "";
+  }
+  $("pmh-tunnel-mode").addEventListener("change", function () { $("pmh-tunnel-token-wrap").hidden = this.value !== "token"; });
+  $("pmh-tunnel-save").addEventListener("click", function () {
+    var ch = { tunnel_mode: $("pmh-tunnel-mode").value, tunnel_hostname: $("pmh-tunnel-host").value.trim(), visitor_lan: $("pmh-visitor-lan").checked };
+    var tok = $("pmh-tunnel-token").value.trim();
+    if (tok) ch.tunnel_token = tok;
+    if (ch.tunnel_mode !== "off" && !(status.tunnel && status.tunnel.binaryInstalled)) {
+      $("pmh-tunnel-msg").textContent = "Press Install Cloudflare connector first (one-time download, about 40 MB).";
+    }
+    req("PUT", "settings", ch).then(function (r) {
+      if (!r.ok) { $("pmh-tunnel-msg").textContent = "Not saved — " + r.error; return; }
+      $("pmh-tunnel-token").value = "";
+      $("pmh-tunnel-msg").textContent = r.restartDaemon && r.restartDaemon.length ? "Saved. Press Restart service at the top to apply the home-network change." : "Saved.";
+      tunnelFormLoaded = false;
+    });
+  });
+  $("pmh-cf-install").addEventListener("click", function () {
+    var b = this; b.disabled = true;
+    $("pmh-tunnel-msg").textContent = "Downloading Cloudflare connector from GitHub…";
+    req("POST", "action", { action: "install_cloudflared" }).then(function (r) {
+      b.disabled = false;
+      $("pmh-tunnel-msg").textContent = r.ok ? "Installed " + (r.version || "") : "Install failed — " + r.error;
+    });
+  });
+  $("pmh-tunnel-restart").addEventListener("click", function () { action("restart_tunnel"); });
 
   function poll() {
     req("GET", "status").then(function (s) {
@@ -120,7 +164,7 @@
   }
   function pollFrame() {
     if (painter && !document.hidden && !$("tab-paint").hidden) {
-      req("GET", "frame").then(function (f) { if (f._status === 200) painter.setFrame(f); }).catch(function () {}).then(function () { setTimeout(pollFrame, 350); });
+      req("GET", "frame").then(function (f) { if (f._status === 200) painter.setFrame(f); }).catch(function () {}).then(function () { setTimeout(pollFrame, 200); });
     } else setTimeout(pollFrame, 700);
   }
 
@@ -131,7 +175,9 @@
     st.color = $("pmh-color").value; st.color2 = $("pmh-color2").value;
     st.size = +$("pmh-size").value; st.fill = $("pmh-fill").checked;
     st.tool = currentTool === "image" ? "imagebox" : currentTool;
-    $("pmh-color2-wrap").hidden = !(currentTool === "gradient" || (currentTool === "text" && $("pmh-text-colormode").value === "gradient"));
+    $("pmh-color2-wrap").hidden = !(currentTool === "gradient" || currentTool === "effect" || (currentTool === "text" && $("pmh-text-colormode").value === "gradient"));
+    $("pmh-fx-panel").hidden = currentTool !== "effect";
+    st.fx = currentFx; st.fxSpeed = +$("pmh-fx-speed").value; st.fxSize = +$("pmh-fx-size").value;
     $("pmh-text-panel").hidden = currentTool !== "text";
     $("pmh-image-panel").hidden = currentTool !== "image";
     var hints = {
@@ -139,6 +185,7 @@
       line: "Drag to draw a line.", rect: "Drag a box.", ellipse: "Drag a circle.", star: "Drag from the center out.",
       gradient: "Drag across the house to fade from one color to the other.", text: "Type your text, then tap the house to place it.",
       image: image ? "Drag a box where the picture goes." : "Choose a picture first.",
+      effect: "Tap a prop to give it the effect, or use Whole house.",
     };
     $("pmh-hint").textContent = hints[currentTool] || "";
   }
@@ -149,7 +196,25 @@
       syncToolState();
     });
   });
-  ["pmh-color", "pmh-color2", "pmh-size", "pmh-fill", "pmh-text-colormode"].forEach(function (id) {
+  var currentFx = "rainbow", fxBuilt = false;
+  function buildFx(list) {
+    if (fxBuilt || !list) return;
+    fxBuilt = true;
+    var box = $("pmh-fx-list");
+    list.forEach(function (fx) {
+      var b = el("button", fx.label + (fx.flashing ? " ⚡" : ""), fx.flashing ? "flash" : "");
+      if (fx.id === currentFx) b.classList.add("on");
+      if (fx.flashing) b.title = "Flashing — owner only";
+      b.addEventListener("click", function () {
+        currentFx = fx.id;
+        Array.prototype.forEach.call(box.children, function (x) { x.classList.toggle("on", x === b); });
+        syncToolState();
+      });
+      box.appendChild(b);
+    });
+  }
+  $("pmh-fx-all").addEventListener("click", function () { if (painter) { syncToolState(); painter.effectAll(); } });
+  ["pmh-color", "pmh-color2", "pmh-size", "pmh-fill", "pmh-text-colormode", "pmh-fx-speed", "pmh-fx-size"].forEach(function (id) {
     $(id).addEventListener("input", syncToolState); $(id).addEventListener("change", syncToolState);
   });
 

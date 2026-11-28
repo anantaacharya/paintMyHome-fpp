@@ -270,3 +270,163 @@ def test_overlay_writes_shared_memory(tmp_path):
     w.write(frame, True, False)  # state PUT fails (no fppd) but data lands in shm
     assert shm.read_bytes()[0:3] == b"\x01\x02\x03"
     assert w.last_error
+
+
+# -------------------------------------------------------------------- effects
+from pmh.effects import EFFECTS, FxContext, effect_list  # noqa: E402
+from pmh.tunnel import TunnelManager, parse_quick_url  # noqa: E402
+
+
+def test_every_effect_returns_valid_rgb(layout):
+    ctx = FxContext(layout)
+    p = {"c": (255, 0, 0), "c2": (0, 0, 40), "speed": 50, "size": 50, "scale": 1.0}
+    for name, (fn, _label, _fl) in EFFECTS.items():
+        for sp in (1, 50, 100):
+            p2 = dict(p, speed=sp, size=sp)
+            for t in (0, 0.37, 5.1, 1234.5):
+                for i in (0, 77, layout.count - 1):
+                    c = fn(t, i, ctx, p2)
+                    assert len(c) == 3 and all(isinstance(v, int) and 0 <= v <= 255 for v in c), (name, c)
+                    assert c == fn(t, i, ctx, p2)  # deterministic
+
+
+def test_effect_op_animates_and_respects_visitor_rules(layout):
+    c = Canvas(layout)
+    tree = layout.model_index("Mega Tree")
+    for bad in ("strobe", "police"):
+        with pytest.raises(OpError):
+            c.apply([{"t": "effect", "fx": bad, "m": -1}], owner=False)
+    with pytest.raises(OpError):
+        c.apply([{"t": "effect", "fx": "nope", "m": -1}], owner=True)
+    c.apply([{"t": "effect", "fx": "rainbow", "m": tree, "speed": 100}], owner=False,
+            allowed_models=["Mega Tree"], max_brightness=100)
+    assert c.animating()
+    a, al = c.composite(now=1.0)
+    b, _ = c.composite(now=1.6)
+    tree_px = [i for i in range(layout.count) if layout.model_of[i] == tree]
+    assert all(al[i] for i in tree_px)
+    assert any(a[i * 3:i * 3 + 3] != b[i * 3:i * 3 + 3] for i in tree_px)
+    assert max(a[i * 3 + k] for i in tree_px for k in range(3)) <= 100  # brightness cap
+    # effect limited to allowed props
+    c.apply([{"t": "effect", "fx": "fire", "m": -1}], owner=False, allowed_models=["Mega Tree"])
+    assert not any(al[i] for i in range(layout.count) if layout.model_of[i] != tree)
+    # painting over an effect pixel replaces it
+    c.apply([{"t": "model", "m": tree, "c": "#00ff00"}], owner=False)
+    assert not c.visitor.has_fx() and not c.animating()
+    assert "strobe" not in [e["id"] for e in effect_list(owner=False)]
+    assert "strobe" in [e["id"] for e in effect_list(owner=True)]
+
+
+def test_effects_survive_looks(app):
+    app.owner_paint([{"t": "effect", "fx": "twinkle", "m": 0, "c": "#ffffff", "c2": "#000020"}])
+    app.save_look("Twinkle Roof")
+    app.owner_action("release")
+    assert not app.canvas.animating()
+    app.load_look("Twinkle Roof")
+    assert app.canvas.animating()
+    assert list(app.canvas.base.fx.values())[0]["fx"] == "twinkle"
+
+
+def test_too_many_effects_is_an_error(layout):
+    from pmh.canvas import MAX_EFFECTS
+    c = Canvas(layout)
+    for slot in range(1, MAX_EFFECTS + 1):  # every slot in use by some pixel
+        c.base.fx[slot] = {"fx": "rainbow"}
+        c.base.fxmap[slot] = slot
+    with pytest.raises(OpError):
+        c.base.add_fx({"fx": "rainbow"})
+    c.base.fxmap[1] = 0  # free one slot -> it gets reused
+    assert c.base.add_fx({"fx": "rainbow"}) == 1
+
+
+# --------------------------------------------------------------------- tunnel
+def test_parse_quick_url():
+    line = "2026-11-28T10:00:00Z INF |  https://brave-lights-tree-cat.trycloudflare.com                 |"
+    assert parse_quick_url(line) == "https://brave-lights-tree-cat.trycloudflare.com"
+    assert parse_quick_url("INF Requesting new quick Tunnel on https://api.trycloudflare.com...") is None
+    assert parse_quick_url("nothing here") is None
+
+
+def test_tunnel_token_is_secret(app, tmp_path):
+    tok = "eyJ" + "a" * 120
+    app.update_settings({"tunnel_token": tok, "tunnel_mode": "token", "tunnel_hostname": "paint.example.com"})
+    st = json.dumps(app.owner_status())
+    assert tok not in st and app.tunnel.status()["tokenSet"]
+    assert oct(os.stat(app.tunnel.token_path).st_mode & 0o777) == "0o600"
+    assert app.public_join_base() == "https://paint.example.com"
+    with pytest.raises(ValueError):
+        app.update_settings({"tunnel_token": "short; rm -rf /"})
+    app.update_settings({"tunnel_mode": "off"})
+    app.stop()
+
+
+def test_global_wrong_code_brake(app):
+    good = app.current_code()
+    bad = "000000" if good != "000000" else "111111"
+    for k in range(31):
+        with pytest.raises(JoinError):
+            app.join(f"203.0.113.{k}", f"d{k}", bad, "", "")
+    with pytest.raises(JoinError) as e:
+        app.join("198.51.100.7", "fresh", good, "", "")
+    assert e.value.status == 429
+
+
+# ------------------------------------------------------------------ HTTP layer
+def _serve(app):
+    import threading
+    from pmh.server import make_servers
+    app.settings.values["visitor_port"] = 0
+    app.settings.values["admin_port"] = 0
+    vs, ad = make_servers(app, os.path.join(os.path.dirname(HERE), "www"), "127.0.0.1")
+    threading.Thread(target=vs.serve_forever, daemon=True).start()
+    return vs
+
+
+def _req(port, method, path, body=None, headers=None, jar=None):
+    import http.client
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    h = {"X-PMH": "1", "Content-Type": "application/json", **(headers or {})}
+    if jar:
+        h["Cookie"] = "; ".join(f"{k}={v}" for k, v in jar.items())
+    c.request(method, path, json.dumps(body) if body is not None else None, h)
+    r = c.getresponse()
+    data = r.read()
+    if jar is not None:
+        for v in r.headers.get_all("Set-Cookie") or []:
+            k, _, rest = v.partition("=")
+            jar[k] = rest.split(";")[0]
+    return r.status, (json.loads(data) if data and data[:1] in b"{[" else data), r.headers
+
+
+def test_cf_ip_trusted_only_with_tunnel_and_poll(app):
+    vs = _serve(app)
+    port = vs.server_address[1]
+    try:
+        # tunnel off: CF-Connecting-IP is ignored, so spoofing it can't dodge the lockout
+        for k in range(5):
+            _req(port, "POST", "/api/join", {"code": "x"}, {"CF-Connecting-IP": f"9.9.9.{k}"})
+        st, body, _ = _req(port, "POST", "/api/join", {"code": app.current_code()}, {"CF-Connecting-IP": "8.8.8.8"})
+        assert st == 429
+        app.lockout.clear()
+        # tunnel on: header is the visitor's real address and cookies are Secure
+        app.settings.values["tunnel_mode"] = "quick"
+        jar = {}
+        st, body, h = _req(port, "POST", "/api/join", {"code": app.current_code(), "nick": "Remote"},
+                           {"CF-Connecting-IP": "203.0.113.50"}, jar)
+        assert st == 200 and "Secure" in h.get("Set-Cookie")
+        assert app.sessions.get(jar["pmh_s"]).ip == "203.0.113.50"
+        app.tick()
+        st, poll, _ = _req(port, "GET", "/api/poll?v=-1", jar=jar)
+        assert st == 200 and poll["status"]["state"] == "active" and "frame" in poll
+        v = poll["frame"]["v"]
+        st, poll2, _ = _req(port, "GET", f"/api/poll?v={v}", jar=jar)
+        assert "frame" not in poll2  # unchanged, nothing animating
+        _req(port, "POST", "/api/paint", {"ops": [{"t": "effect", "fx": "chase", "m": 0}]}, jar=jar)
+        app._cache_frame(*app.canvas.composite())
+        st, poll3, _ = _req(port, "GET", f"/api/poll?v={v}", jar=jar)
+        assert poll3["animating"] and "frame" in poll3
+        st, lay, _ = _req(port, "GET", "/api/layout", jar=jar)
+        assert "strobe" not in [e["id"] for e in lay["effects"]]
+    finally:
+        vs.shutdown()
+        app.settings.values["tunnel_mode"] = "off"
