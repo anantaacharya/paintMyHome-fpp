@@ -11,7 +11,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-STATE = {"models": {}, "writes": 0, "states": [], "posted": None}
+STATE = {"models": {}, "writes": 0, "states": [], "posted": None, "commands": [], "status_name": "idle"}
 LOCK = threading.Lock()
 
 
@@ -36,6 +36,9 @@ class H(BaseHTTPRequestHandler):
         if p == "/mock/log":
             with LOCK:
                 return self._send({k: v for k, v in STATE.items()})
+        if p == "/api/fppd/status":
+            with LOCK:
+                return self._send({"status_name": STATE["status_name"]})
         if p.startswith("/api/models/"):
             name = p.split("/")[3]
             with LOCK:
@@ -45,6 +48,25 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         p = urlsplit(self.path).path
+        if p.startswith("/api/command/"):
+            from urllib.parse import unquote
+            name = unquote(p[len("/api/command/"):])
+            args = json.loads(self._body() or b"[]")
+            with LOCK:
+                STATE["commands"].append([name] + args)
+                if name == "Pause Playlist":
+                    STATE["status_name"] = "paused"
+                if name == "Resume Playlist":
+                    STATE["status_name"] = "playing"
+            b = b"Playing" if name == "Play Media" else b"OK"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            return self.wfile.write(b)
+        if p == "/mock/set":
+            with LOCK:
+                STATE.update(json.loads(self._body()))
+            return self._send({"ok": True})
         if p == "/api/models":
             doc = json.loads(self._body())
             with LOCK:

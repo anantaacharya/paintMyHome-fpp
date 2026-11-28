@@ -3,19 +3,31 @@
 	"repoName": "fpp-paint-my-house",
 	"name": "Paint My House",
 	"author": "Ananta Acharya",
-	"description": "Paint your xLights layout live from a canvas, with animated effects. Owner mode adds text and pictures; visitors paint from their phones (home network or a free Cloudflare Tunnel address), gated by a rotating QR code or PIN, with timed turns.",
+	"description": "Paint your xLights layout live, with animated effects and AI-designed song shows synced to the music. Visitors paint and pick songs from their phones (home network or a free Cloudflare Tunnel address), gated by a rotating QR code or PIN.",
 	"homeURL": "https://github.com/anantaacharya/paintMyHome-fpp",
 	"srcURL": "https://github.com/anantaacharya/paintMyHome-fpp.git",
 	"bugURL": "https://github.com/anantaacharya/paintMyHome-fpp/issues",
 	"allowUpdates": 1,
 	"releaseNotesStyle": "gitHistory",
 	"privacy": {
-		"summary": "Runs a painting page for visitors on your home network (port 8099). If you turn on Internet access, it downloads Cloudflare's connector and sends visitors' page traffic through a Cloudflare Tunnel.",
+		"summary": "Runs a painting page for visitors (port 8099, optionally through a Cloudflare Tunnel). If you turn them on, it downloads songs from YouTube, sends song analysis (no audio) to the AI service you choose, and keeps visitors' uploaded MP3s.",
 		"sends": [
 			{
 				"to": "Cloudflare (trycloudflare.com or your Cloudflare tunnel)",
 				"what": "visitors' painting page traffic, only when you turn on Internet access",
 				"why": "so people can paint from outside your network",
+				"alwaysOn": false
+			},
+			{
+				"to": "api.anthropic.com, or the AI endpoint you enter",
+				"what": "song title, tempo and section timings, prop names; never audio",
+				"why": "to design a light show for each song, within your token limits",
+				"alwaysOn": false
+			},
+			{
+				"to": "youtube.com",
+				"what": "requests for the songs you or approved visitors pick",
+				"why": "to download song audio with yt-dlp",
 				"alwaysOn": false
 			}
 		],
@@ -26,6 +38,13 @@
 				"keptDays": 0,
 				"canDelete": true,
 				"where": "plugin log (logs/fpp-paint-my-house.log); the in-memory activity list clears on restart"
+			},
+			{
+				"what": "Songs visitors upload or request, with the name they typed",
+				"about": "visitors",
+				"keptDays": null,
+				"canDelete": true,
+				"where": "music/pmh-*.mp3 and plugindata/fpp-paint-my-house/songs/ (Songs tab → Delete)"
 			}
 		],
 		"sensors": [],
@@ -33,7 +52,7 @@
 		"systemChanges": [
 			{
 				"kind": "download",
-				"what": "Downloads Cloudflare's cloudflared connector from GitHub when you press Install Cloudflare connector"
+				"what": "Downloads cloudflared and yt-dlp from GitHub when you press their Install buttons"
 			},
 			{
 				"kind": "tunnel",
@@ -45,11 +64,11 @@
 			},
 			{
 				"kind": "core-settings",
-				"what": "Adds a PaintMyHouse entry to Pixel Overlay Models (config/model-overlays.json) when you press Create overlay model"
+				"what": "Adds a PaintMyHouse Pixel Overlay Model; adds pmh-*.mp3 files to FPP's music folder; pauses/resumes your playlist during songs"
 			}
 		],
 		"closedCode": false,
-		"other": "Owner controls use FPP's own API routes (/api/plugin/fpp-paint-my-house/...), which are protected only as well as FPP's UI is: set an FPP UI password if others share your network. A Cloudflare tunnel token, if you enter one, is stored on the device with owner-only file permissions."
+		"other": "Owner controls use FPP's own API routes (/api/plugin/fpp-paint-my-house/...), protected only as well as FPP's UI is: set an FPP UI password if others share your network. API keys and tunnel tokens are stored on the device with owner-only file permissions. AI use never exceeds the nightly and per-song token limits you set."
 	},
 	"versions": [
 		{
@@ -58,5 +77,14 @@
 			"branch": "main",
 			"sha": ""
 		}
-	]
+	],
+	"dependencies": {
+		"packages": [
+			"ffmpeg",
+			"python3-numpy"
+		],
+		"python": [
+			"anthropic"
+		]
+	}
 }

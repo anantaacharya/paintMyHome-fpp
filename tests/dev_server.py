@@ -39,6 +39,8 @@ ROUTES = {
     ("POST", "looks/save"): ("POST", "/admin/looks/save"),
     ("POST", "looks/load"): ("POST", "/admin/looks/load"),
     ("POST", "looks/delete"): ("POST", "/admin/looks/delete"),
+    ("GET", "songs"): ("GET", "/admin/songs"),
+    ("POST", "song"): ("POST", "/admin/song"),
 }
 
 
@@ -82,7 +84,7 @@ def make_handler(data_dir):
             req.add_header("X-PMH-Admin", tok)
             req.add_header("Content-Type", "application/json")
             try:
-                with urllib.request.urlopen(req, timeout=10) as resp:
+                with urllib.request.urlopen(req, timeout=150) as resp:
                     return self._send(resp.read(), "application/json", resp.status)
             except urllib.error.HTTPError as e:
                 return self._send(e.read(), "application/json", e.code)
@@ -120,8 +122,8 @@ def main():
     ap.add_argument("--data", default=None)
     a = ap.parse_args()
     base = a.data or tempfile.mkdtemp(prefix="pmh-dev-")
-    data, config, shm = (os.path.join(base, d) for d in ("data", "config", "shm"))
-    for d in (data, config, shm):
+    data, config, shm, music = (os.path.join(base, d) for d in ("data", "config", "shm", "music"))
+    for d in (data, config, shm, music):
         os.makedirs(d, exist_ok=True)
     shutil.copy(os.path.join(HERE, "fixtures", "virtualdisplaymap"), config)
     procs = [

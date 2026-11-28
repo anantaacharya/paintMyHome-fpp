@@ -20,6 +20,9 @@ from .overlay import OverlayWriter, build_frame
 from .settings import Settings
 from .tunnel import TunnelManager
 from .effects import effect_list
+from .ai import Planner
+from .show import ShowRenderer
+from .songs import Player, SongError, SongLibrary
 
 log = logging.getLogger("pmh")
 LOOK_RE = re.compile(r"^[A-Za-z0-9 _\-]{1,40}$")
@@ -32,7 +35,8 @@ class JoinError(Exception):
 
 
 class App:
-    def __init__(self, data_dir: str, fpp_config_dir: str, fpp_api: str, shm_dir: str = "/dev/shm"):
+    def __init__(self, data_dir: str, fpp_config_dir: str, fpp_api: str, shm_dir: str = "/dev/shm",
+                 music_dir: str | None = None):
         self.data_dir = data_dir
         self.fpp_config_dir = fpp_config_dir
         self.settings = Settings(data_dir)
@@ -65,6 +69,14 @@ class App:
 
         self.tunnel = TunnelManager(data_dir)
         self.tunnel.configure(self.settings["tunnel_mode"], self.settings["visitor_port"])
+
+        # songs: library (fetch + analyze + plan), player (FPP audio + show clock)
+        self.ai = Planner(data_dir, self.settings)
+        self.songs = SongLibrary(data_dir, music_dir or os.path.join(os.path.dirname(fpp_config_dir), "music"),
+                                 self.settings, self.ai, lambda: self.layout, self.log_event)
+        self.player = Player(fpp_api, self.songs, self.settings, self.log_event)
+        self.canvas.show_source = self.player.position
+        self.song_requests: dict[str, dict] = {}  # device -> {sid, t}
 
         if self.settings["startup_look"]:
             try:
@@ -372,10 +384,148 @@ class App:
                 raise ValueError(json.dumps({"tunnel_token": str(e)})) from e
             if self.settings["tunnel_mode"] == "token" and "tunnel_mode" not in changes:
                 self.tunnel.restart()
+        if "ai_key" in changes:
+            key = changes.pop("ai_key")
+            if not isinstance(key, str):
+                raise ValueError(json.dumps({"ai_key": "expected text"}))
+            try:
+                self.ai.set_key(key.strip())
+            except ValueError as e:
+                raise ValueError(json.dumps({"ai_key": str(e)})) from e
         restart = self.settings.update(changes) if changes else []
         self.tunnel.configure(self.settings["tunnel_mode"], self.settings["visitor_port"])
         self.notify()
         return restart
+
+    # ------------------------------------------------------------------ songs
+    def make_renderer(self, analysis, plan):
+        return ShowRenderer(self.layout, self.canvas.fxctx, analysis, plan, 255)
+
+    def songs_status(self) -> dict:
+        return {"library": self.songs.list(), "player": self.player.status(), "tools": self.songs.tools(),
+                "ai": self.ai.status(), "musicFiles": self.songs.music_files()}
+
+    def owner_song(self, action: str, sid: str = "", arg=None) -> dict:
+        lib = self.songs
+        try:
+            if action == "add_youtube":
+                m = lib.add_youtube(str(arg or ""), public=True)
+            elif action == "add_file":
+                m = lib.add_music_file(str(arg or ""))
+            elif action == "upload":
+                import base64 as b64
+                data = b64.b64decode((arg or {}).get("data", ""), validate=True)
+                m = lib.add_upload(data, str((arg or {}).get("name", "")), public=True)
+            elif action == "play":
+                if not lib.get(sid):
+                    raise SongError("no such song")
+                if self.player.current:
+                    self.player.stop("stopped for the next song")
+                self.player.play_next(sid)
+                return {"ok": True}
+            elif action == "queue":
+                self.player.enqueue(sid)
+                return {"ok": True}
+            elif action == "stop":
+                self.player.stop("stopped by owner")
+                return {"ok": True}
+            elif action == "approve":
+                lib.approve(sid)
+                self.player.enqueue(sid)
+                self.log_event("song", "owner approved a visitor song")
+                return {"ok": True}
+            elif action == "reject":
+                m = lib.get(sid)
+                self.player.remove(sid)
+                lib.delete(sid)
+                self.log_event("song", f"owner rejected '{m['title'] if m else sid}'")
+                return {"ok": True}
+            elif action == "retry":
+                lib.retry(sid)
+                return {"ok": True}
+            elif action in ("public", "private"):
+                lib.set_public(sid, action == "public")
+                return {"ok": True}
+            elif action in ("replan_ai", "replan_rules"):
+                lib.replan(sid, action == "replan_ai")
+                return {"ok": True}
+            elif action == "delete":
+                if self.player.current and self.player.current["id"] == sid:
+                    self.player.stop("deleted")
+                self.player.remove(sid)
+                lib.delete(sid)
+                return {"ok": True}
+            elif action == "install_ytdlp":
+                return {"ok": True, "version": lib.install_ytdlp()}
+            else:
+                raise ValueError("unknown song action")
+        except SongError as e:
+            raise ValueError(str(e)) from e
+        return {"ok": True, "song": m}
+
+    def visitor_songs(self, token: str, device: str) -> dict:
+        s = self.settings
+        mine = None
+        req = self.song_requests.get(device or "")
+        if req:
+            m = self.songs.get(req["sid"])
+            if m:
+                pq = self.player.status()
+                playing = pq["playing"] and pq["playing"]["id"] == m["id"]
+                pos = pq["queue"].index(m["id"]) + 1 if m["id"] in pq["queue"] else None
+                mine = {"title": m["title"], "status": "playing" if playing else m["status"], "error": m.get("error", ""),
+                        "position": pos}
+        with self.lock:
+            can = token is not None and token == self.active
+        open_ = s["songs_enabled"] and s["visitor_songs"] != "off"
+        return {"enabled": open_, "canRequest": open_ and can, "youtube": s["visitor_youtube"], "upload": s["visitor_upload"],
+                "approval": s["visitor_songs"] == "approve", "maxMinutes": s["song_max_seconds"] // 60,
+                "library": self.songs.list(public_only=True), "mine": mine,
+                "nowPlaying": (self.player.status()["playing"] or {}).get("title")}
+
+    def visitor_song_request(self, token: str, device: str, kind: str, value, filename: str = "") -> dict:
+        s = self.settings
+        if not (s["songs_enabled"] and s["visitor_songs"] != "off"):
+            raise JoinError("Song requests are off right now.", 403)
+        with self.lock:
+            if token != self.active:
+                raise JoinError("You can pick a song during your painting turn.", 409)
+            sess = self.sessions.get(token)
+        device = device or (sess.ip if sess else "")
+        prev = self.song_requests.get(device)
+        if prev and time.time() - prev["t"] < s["song_cooldown_seconds"]:
+            wait = int(s["song_cooldown_seconds"] - (time.time() - prev["t"]))
+            raise JoinError(f"You already picked a song. You can pick another in {wait // 60 + 1} min.", 429, wait)
+        nick = sess.nick if sess else "Visitor"
+        try:
+            if kind == "pick":
+                m = self.songs.get(str(value))
+                if not m or not m.get("public") or m["status"] != "ready":
+                    raise JoinError("That song isn't available.", 404)
+            else:
+                if self.songs.pending_count() >= 5:
+                    raise JoinError("Lots of songs are being prepared — try again in a few minutes.", 429, 120)
+                approved = s["visitor_songs"] == "auto"
+                if kind == "youtube":
+                    if not s["visitor_youtube"]:
+                        raise JoinError("YouTube links are off right now.", 403)
+                    m = self.songs.add_youtube(str(value), requested_by=nick, approved=approved)
+                elif kind == "upload":
+                    if not s["visitor_upload"]:
+                        raise JoinError("Uploads are off right now.", 403)
+                    m = self.songs.add_upload(value, filename, requested_by=nick, approved=approved)
+                else:
+                    raise JoinError("bad request", 400)
+                self.log_event("song", f"{nick} requested '{m['title']}'" + ("" if approved else " (waiting for your OK)"))
+        except SongError as e:
+            raise JoinError(str(e), 400) from e
+        if m["status"] != "waiting":
+            self.player.enqueue(m["id"])
+        self.song_requests[device] = {"sid": m["id"], "t": time.time()}
+        if len(self.song_requests) > 2000:
+            cutoff = time.time() - 86400
+            self.song_requests = {k: v for k, v in self.song_requests.items() if v["t"] > cutoff}
+        return {"ok": True, "title": m["title"], "status": m["status"]}
 
     # ------------------------------------------------------------------ looks
     def _look_path(self, name: str) -> str:
@@ -438,6 +588,7 @@ class App:
         period = 0.05  # 20 fps; drops to 10 fps if rendering is slow
         while not self._stop.is_set():
             self.tick()
+            self.player.tick(self.make_renderer)
             t0 = time.monotonic()
             animating = self.canvas.animating()
             if self.canvas.version != last_version or animating or t0 - last_push > 2.0:
@@ -446,7 +597,9 @@ class App:
                 self._cache_frame(rgb, al)
                 active = any(al)
                 frame = build_frame(self.layout, rgb, al, self.overlay.start, self.overlay.count) if active else b""
-                self.overlay.write(frame, active, self.settings["background"] == "black")
+                # during a song the paused sequence's frozen frame must not show through
+                opaque = self.settings["background"] == "black" or self.player.current is not None
+                self.overlay.write(frame, active, opaque)
                 last_push = t0
             took = time.monotonic() - t0
             if animating:
@@ -458,6 +611,7 @@ class App:
     def stop(self):
         self._stop.set()
         self.tunnel.stop()
+        self.player.stop("stopped (service shutting down)")
         try:
             self.overlay.write(b"", False, False)
         except Exception:  # noqa: BLE001

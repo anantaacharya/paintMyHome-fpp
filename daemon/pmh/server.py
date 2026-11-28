@@ -29,6 +29,8 @@ log = logging.getLogger("pmh.http")
 
 MAX_VISITOR_BODY = 64 * 1024
 MAX_ADMIN_BODY = 40 * 1024 * 1024
+MAX_SONG_UPLOAD = 25 * 1024 * 1024
+UPLOAD_SLOTS = threading.BoundedSemaphore(2)  # at most 2 uploads in flight
 COOKIE = "pmh_s"
 DEVICE_COOKIE = "pmh_d"
 
@@ -182,6 +184,8 @@ class VisitorHandler(_Base):
             return self.send_json(d)
         if path == "/api/poll":
             return self._poll(sess.token)
+        if path == "/api/songs":
+            return self.send_json(self.app.visitor_songs(sess.token, self._device()))
         self.send_error_json("Not found", 404)
 
     def _poll(self, token):
@@ -223,6 +227,8 @@ class VisitorHandler(_Base):
         if not self._same_origin():
             return self.send_error_json("Forbidden", 403)
         path = urlsplit(self.path).path
+        if path == "/api/song/upload":
+            return self._song_upload()
         try:
             body = self.read_json(MAX_VISITOR_BODY)
         except ValueError as e:
@@ -246,6 +252,12 @@ class VisitorHandler(_Base):
                     return self.send_error_json("Painting too fast", 429, 1)
                 self.app.visitor_paint(sess.token, body.get("ops"))
                 return self.send_json({"ok": True})
+            if path == "/api/song":
+                kind = body.get("kind")
+                if kind not in ("pick", "youtube"):
+                    return self.send_error_json("bad request", 400)
+                return self.send_json(self.app.visitor_song_request(sess.token, self._device(), kind,
+                                                                    str(body.get("value", ""))[:300]))
             if path == "/api/leave":
                 self.app.leave(sess.token)
                 return self.send_json({"ok": True}, extra_headers={
@@ -255,6 +267,44 @@ class VisitorHandler(_Base):
             return self.send_error_json(str(e), e.status, e.retry_after)
         except OpError as e:
             return self.send_error_json(str(e), 400)
+
+
+    def _song_upload(self):
+        """Raw MP3 body (Content-Type audio/mpeg), max 25 MB, active painter only."""
+        try:
+            n = int(self.headers.get("Content-Length", "-1"))
+        except ValueError:
+            n = -1
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip()
+        if n <= 0 or n > MAX_SONG_UPLOAD or ctype != "audio/mpeg" or self.headers.get("X-PMH-Rights") != "1":
+            self.close_connection = True
+            return self.send_error_json("Send an MP3 under 25 MB that you have the right to play.", 400)
+        sess = self.app.sessions.get(self._token())
+        if not sess:
+            self.close_connection = True
+            return self.send_error_json("Please enter the code first.", 401)
+        if not self.app.req_limiter.allow(self._ip(), 20):
+            self.close_connection = True
+            return self.send_error_json("Too many requests", 429, 30)
+        if not UPLOAD_SLOTS.acquire(blocking=False):
+            self.close_connection = True
+            return self.send_error_json("Busy — try again in a minute.", 503, 60)
+        try:
+            data = bytearray()
+            while len(data) < n:
+                chunk = self.rfile.read(min(65536, n - len(data)))
+                if not chunk:
+                    break
+                data += chunk
+            if len(data) != n:
+                return self.send_error_json("upload was cut off", 400)
+            name = re.sub(r"[^\w .,'()&-]", "", self.headers.get("X-PMH-Filename", ""))[:100]
+            try:
+                return self.send_json(self.app.visitor_song_request(sess.token, self._device(), "upload", bytes(data), name))
+            except JoinError as e:
+                return self.send_error_json(str(e), e.status, e.retry_after)
+        finally:
+            UPLOAD_SLOTS.release()
 
 
 # ================================================================ admin server
@@ -283,6 +333,10 @@ class AdminHandler(_Base):
                 return self.send_json(self.app.layout.to_json())
             if method == "GET" and path == "/admin/frame":
                 return self.send_json(self.app.frame_b64())
+            if method == "GET" and path == "/admin/songs":
+                return self.send_json(self.app.songs_status())
+            if method == "POST" and path == "/admin/song":
+                return self.send_json(self.app.owner_song(str(body.get("action", "")), str(body.get("id", "")), body.get("arg")))
             if method == "GET" and path == "/admin/model":
                 return self.send_json(self.app.overlay.model_status())
             if method == "PUT" and path == "/admin/settings":

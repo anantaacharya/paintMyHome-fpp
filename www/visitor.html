@@ -78,6 +78,27 @@
         <label class="size">Size <input type="range" id="size" min="4" max="60" value="14"></label>
         <label class="chk"><input type="checkbox" id="fill" checked> Solid</label>
       </div>
+      <button id="song-open" class="song-btn" hidden>🎵 Play a song on the house</button>
+      <div id="song-panel" class="fx-panel" hidden>
+        <p id="song-now" class="muted"></p>
+        <p id="song-mine" class="song-mine"></p>
+        <div id="song-pick-wrap">
+          <p class="muted">Pick a song:</p>
+          <div id="song-list" class="song-list"></div>
+        </div>
+        <div id="song-yt-wrap">
+          <label>…or paste a YouTube link
+            <input id="song-yt" inputmode="url" placeholder="https://youtu.be/…" maxlength="300"></label>
+          <button id="song-yt-go" class="ghost">Use this song</button>
+        </div>
+        <div id="song-up-wrap">
+          <label>…or upload an MP3 you own
+            <input type="file" id="song-file" accept="audio/mpeg,.mp3"></label>
+          <label class="chk"><input type="checkbox" id="song-rights"> I own this song or have the right to play it</label>
+        </div>
+        <p id="song-note" class="muted"></p>
+        <p id="song-err" class="error" role="alert"></p>
+      </div>
       <div class="row">
         <button id="all" class="ghost">Paint everything</button>
         <button id="clear" class="ghost">Clear</button>

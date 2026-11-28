@@ -32,7 +32,7 @@ function pmhProxy($method, $path, $body = null) {
     $opts = array('http' => array(
         'method' => $method,
         'header' => $headers,
-        'timeout' => 10,
+        'timeout' => 150,
         'ignore_errors' => true,
     ));
     if ($body !== null) {
@@ -72,6 +72,8 @@ function getEndpointsfpppaintmyhouse() {
         array('method' => 'POST', 'endpoint' => 'action', 'callback' => 'pmhAction'),
         array('method' => 'POST', 'endpoint' => 'looks/:op', 'callback' => 'pmhLooks'),
         array('method' => 'POST', 'endpoint' => 'service/restart', 'callback' => 'pmhRestartService'),
+        array('method' => 'GET', 'endpoint' => 'songs', 'callback' => 'pmhSongs'),
+        array('method' => 'POST', 'endpoint' => 'song', 'callback' => 'pmhSong'),
     );
     return $eps;
 }
@@ -83,6 +85,8 @@ function pmhModel() { return pmhProxy('GET', '/admin/model'); }
 function pmhSettings() { return pmhProxy('PUT', '/admin/settings', pmhBody()); }
 function pmhPaint() { return pmhProxy('POST', '/admin/paint', pmhBody()); }
 function pmhAction() { return pmhProxy('POST', '/admin/action', pmhBody()); }
+function pmhSongs() { return pmhProxy('GET', '/admin/songs'); }
+function pmhSong() { return pmhProxy('POST', '/admin/song', pmhBody()); }
 
 function pmhLooks() {
     $op = params('op');

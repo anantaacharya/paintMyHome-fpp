@@ -139,6 +139,80 @@
     $("fx-speed").addEventListener("input", function (e) { st.fxSpeed = +e.target.value; });
     $("fx-size").addEventListener("input", function (e) { st.fxSize = +e.target.value; });
     $("fx-all").addEventListener("click", function () { painter.effectAll(); });
+    wireSongs();
+  }
+
+  // ------------------------------------------------------------- songs
+  var songTimer = null;
+  function wireSongs() {
+    $("song-open").addEventListener("click", function () {
+      var p = $("song-panel"); p.hidden = !p.hidden;
+      songTick();  // refresh now and switch to the fast/slow timer
+    });
+    $("song-yt-go").addEventListener("click", function () {
+      var u = $("song-yt").value.trim(); if (!u) return;
+      requestSong({ kind: "youtube", value: u });
+    });
+    $("song-file").addEventListener("change", function () {
+      var f = this.files[0]; this.value = "";
+      if (!f) return;
+      $("song-err").textContent = "";
+      if (!$("song-rights").checked) { $("song-err").textContent = "Please confirm you have the right to play this song."; return; }
+      if (f.size > 25 * 1024 * 1024) { $("song-err").textContent = "MP3 must be under 25 MB."; return; }
+      $("song-note").textContent = "Uploading…";
+      fetch("/api/song/upload", { method: "POST", credentials: "same-origin", body: f,
+        headers: { "Content-Type": "audio/mpeg", "X-PMH": "1", "X-PMH-Rights": "1", "X-PMH-Filename": f.name.replace(/[^\w .,'()&-]/g, "").slice(0, 100) } })
+        .then(function (r) { return r.json(); }).then(songResult)
+        .catch(function () { $("song-err").textContent = "Upload failed."; $("song-note").textContent = ""; });
+    });
+    songTick();
+  }
+  function songResult(r) {
+    $("song-note").textContent = "";
+    if (!r.ok) { $("song-err").textContent = r.error || "Couldn't add that song."; return; }
+    $("song-err").textContent = "";
+    $("song-yt").value = "";
+    songTick();
+  }
+  function requestSong(body) { $("song-err").textContent = ""; api("/api/song", body).then(songResult); }
+  function loadSongs() {
+    return api("/api/songs").then(function (d) {
+      if (d._status !== 200) return;
+      $("song-open").hidden = !d.enabled;
+      $("song-now").textContent = d.nowPlaying ? "Now playing: " + d.nowPlaying : "";
+      var mine = d.mine, txt = "";
+      if (mine) {
+        txt = { waiting: "“" + mine.title + "” is waiting for the owner's OK.", queued: "Getting “" + mine.title + "” ready…",
+          downloading: "Downloading “" + mine.title + "”…", analyzing: "Listening to “" + mine.title + "”…",
+          planning: "Designing the light show for “" + mine.title + "”…",
+          ready: "“" + mine.title + "” is ready" + (mine.position ? " — #" + mine.position + " in the song line." : "."),
+          playing: "▶ Your song “" + mine.title + "” is playing on the house!", error: "Sorry, “" + mine.title + "” didn't work: " + mine.error }[mine.status] || "";
+      }
+      $("song-mine").textContent = txt;
+      var can = d.canRequest && !mine;
+      $("song-pick-wrap").hidden = !can || !d.library.length;
+      $("song-yt-wrap").hidden = !can || !d.youtube;
+      $("song-up-wrap").hidden = !can || !d.upload;
+      if (can && (d.youtube || d.upload)) $("song-note").textContent = "Songs up to " + d.maxMinutes + " min." + (d.approval ? " The owner OKs new songs first." : "");
+      else if (!mine) $("song-note").textContent = d.canRequest ? "" : "You can pick a song during your painting turn.";
+      var box = $("song-list"), key = d.library.map(function (x) { return x.id; }).join("|");
+      if (box.dataset.key !== key) {
+        box.dataset.key = key; box.textContent = "";
+        d.library.forEach(function (x) {
+          var b = document.createElement("button");
+          b.textContent = "♪ " + x.title + (x.duration ? "  (" + fmt(x.duration) + ")" : "");
+          b.addEventListener("click", function () { requestSong({ kind: "pick", value: x.id }); });
+          box.appendChild(b);
+        });
+      }
+    });
+  }
+  function songTick() {
+    clearTimeout(songTimer);
+    var open = !$("song-panel").hidden;
+    (open || current === "paint" ? loadSongs() : Promise.resolve()).catch(function () {}).then(function () {
+      songTimer = setTimeout(songTick, open ? 3000 : 15000);
+    });
   }
 
   function leave() {

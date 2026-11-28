@@ -15,6 +15,7 @@ $pmhBase = 'plugin.php?plugin=fpp-paint-my-house&nopage=1&file=';
 
   <nav class="pmh-tabs" role="tablist">
     <button class="on" data-tab="paint">Paint</button>
+    <button data-tab="songs">Songs &amp; AI 🎵</button>
     <button data-tab="visitors">Visitors &amp; security</button>
     <button data-tab="settings">Settings &amp; setup</button>
   </nav>
@@ -136,6 +137,88 @@ $pmhBase = 'plugin.php?plugin=fpp-paint-my-house&nopage=1&file=';
           <ul id="pmh-looks" class="pmh-list"></ul>
         </div>
       </aside>
+    </div>
+  </section>
+
+  <!-- ============================================================ SONGS -->
+  <section class="pmh-tab" id="tab-songs" hidden>
+    <div class="pmh-cards">
+      <div class="pmh-card">
+        <h3>Now playing</h3>
+        <p id="pmh-now" class="pmh-state">Nothing</p>
+        <div class="pmh-progress"><div id="pmh-now-bar"></div></div>
+        <div class="pmh-row"><button id="pmh-song-stop" class="pmh-danger">Stop song</button></div>
+        <h3>Up next</h3>
+        <ol id="pmh-song-queue" class="pmh-list"></ol>
+        <p id="pmh-player-error" class="pmh-muted"></p>
+      </div>
+
+      <div class="pmh-card">
+        <h3>Add a song</h3>
+        <label>YouTube link
+          <input type="text" id="pmh-yt" class="pmh-input" placeholder="https://www.youtube.com/watch?v=…"></label>
+        <div class="pmh-row"><button id="pmh-yt-add">Add</button></div>
+        <label>Upload an MP3 you own <input type="file" id="pmh-mp3" accept="audio/mpeg,.mp3"></label>
+        <label>Or from FPP's music folder
+          <select id="pmh-music-file"><option value="">(choose)</option></select></label>
+        <div class="pmh-row"><button id="pmh-file-add">Add</button></div>
+        <p class="pmh-muted">Each song is downloaded or converted once, analyzed on this FPP (tempo, beats, sections), then given a light show plan by AI (if set up) or by the built-in automatic planner. YouTube downloads go against YouTube's terms of service; only play music you have the right to play publicly.</p>
+        <p id="pmh-song-msg" class="pmh-muted"></p>
+        <h4>Tools on this FPP</h4>
+        <p id="pmh-song-tools" class="pmh-muted"></p>
+        <div class="pmh-row"><button id="pmh-ytdlp-install">Install YouTube downloader</button></div>
+      </div>
+
+      <div class="pmh-card pmh-wide">
+        <h3>Waiting for your OK</h3>
+        <ul id="pmh-song-waiting" class="pmh-list"></ul>
+        <h3>Song library</h3>
+        <table class="pmh-table">
+          <thead><tr><th>Song</th><th>Status</th><th>Show</th><th>Visitors</th><th></th></tr></thead>
+          <tbody id="pmh-song-lib"></tbody>
+        </table>
+      </div>
+
+      <form class="pmh-card pmh-wide" id="pmh-ai-form">
+        <h3>AI show designer</h3>
+        <p class="pmh-muted">Audio analysis is free and local. AI only writes the choreography plan, once per song (a few thousand tokens), and never goes over the limits below. When the limit is used up, songs get the automatic plan instead.</p>
+        <div class="pmh-grid">
+          <label>Provider
+            <select id="ai-provider">
+              <option value="none">Off — automatic plans only</option>
+              <option value="anthropic">Claude (Anthropic API)</option>
+              <option value="openai">OpenAI-compatible endpoint</option>
+            </select></label>
+          <label>Model <input type="text" id="ai-model" class="pmh-input" placeholder="claude-opus-5-5"></label>
+          <label id="ai-base-wrap">Endpoint URL <input type="text" id="ai-base" class="pmh-input" placeholder="https://api.openai.com/v1"></label>
+          <label>API key <input type="password" id="ai-key" class="pmh-input" autocomplete="off" placeholder="leave blank to keep"></label>
+          <label>Thinking effort
+            <select id="ai-effort"><option value="low">Low (fewest tokens)</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+          <label>Max tokens per night <input type="number" id="ai-nightly" min="0" max="10000000" class="pmh-num"></label>
+          <label>Max tokens per song <input type="number" id="ai-song" min="2000" max="200000" class="pmh-num"></label>
+          <label>Night starts at (hour, 0–23) <input type="number" id="ai-reset" min="0" max="23" class="pmh-num"></label>
+          <label><input type="checkbox" id="ai-visitors"> Use AI for visitors' songs too</label>
+        </div>
+        <p id="ai-usage" class="pmh-state"></p>
+        <div class="pmh-meter"><div id="ai-meter"></div></div>
+        <div class="pmh-row"><button type="submit" class="buttons btn-success">Save AI settings</button> <span id="ai-msg" class="pmh-muted"></span></div>
+      </form>
+
+      <form class="pmh-card pmh-wide" id="pmh-song-form">
+        <h3>Song rules</h3>
+        <div class="pmh-grid">
+          <label><input type="checkbox" id="set-songs_enabled"> Songs on</label>
+          <label>Visitor song requests
+            <select id="set-visitor_songs"><option value="off">Off</option><option value="approve">Need my OK first</option><option value="auto">Play automatically</option></select></label>
+          <label><input type="checkbox" id="set-visitor_youtube"> Visitors may paste YouTube links</label>
+          <label><input type="checkbox" id="set-visitor_upload"> Visitors may upload MP3s</label>
+          <label>Longest song (seconds) <input type="number" id="set-song_max_seconds" min="30" max="900" class="pmh-num"></label>
+          <label>One request per phone every (s) <input type="number" id="set-song_cooldown_seconds" min="0" max="86400" class="pmh-num"></label>
+          <label><input type="checkbox" id="set-song_pause_show"> Pause my running show during songs</label>
+          <label>Audio delay (ms, + if lights are early) <input type="number" id="set-audio_latency_ms" min="-2000" max="3000" class="pmh-num"></label>
+        </div>
+        <div class="pmh-row"><button type="submit" class="buttons btn-success">Save song rules</button> <span id="song-rules-msg" class="pmh-muted"></span></div>
+      </form>
     </div>
   </section>
 
@@ -268,3 +351,4 @@ $pmhBase = 'plugin.php?plugin=fpp-paint-my-house&nopage=1&file=';
 </div>
 <script src="<?= $pmhBase ?>www/paint.js"></script>
 <script src="<?= $pmhBase ?>www/owner.js"></script>
+<script src="<?= $pmhBase ?>www/owner-songs.js"></script>

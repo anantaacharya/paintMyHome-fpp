@@ -55,3 +55,12 @@
 .pmh .pmh-fx-list button.on { background: var(--pmh-accent); border-color: var(--pmh-accent); font-weight: 700; }
 .pmh .pmh-fx-list button.flash { color: var(--pmh-bad); }
 .pmh #pmh-net-card label { display: block; margin: 6px 0; }
+.pmh .pmh-progress, .pmh .pmh-meter { height: 8px; background: #e5e7eb; border-radius: 4px; overflow: hidden; margin: 6px 0; }
+.pmh .pmh-progress > div, .pmh .pmh-meter > div { height: 100%; width: 0; background: var(--pmh-accent); transition: width .5s linear; }
+.pmh .pmh-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.pmh .pmh-table th, .pmh .pmh-table td { text-align: left; padding: 6px 4px; border-bottom: 1px solid #eef0f3; vertical-align: top; }
+.pmh .pmh-table td button { padding: 3px 8px; margin: 1px; border: 1px solid var(--pmh-line); border-radius: 6px; background: #f9fafb; cursor: pointer; font-size: 12px; }
+.pmh .pmh-tag { display: inline-block; padding: 1px 8px; border-radius: 99px; background: #eef2ff; font-size: 12px; }
+.pmh .pmh-tag.err { background: #fee2e2; color: var(--pmh-bad); }
+.pmh .pmh-tag.ok { background: #dcfce7; color: var(--pmh-ok); }
+.pmh #tab-songs label { display: block; margin: 6px 0; }

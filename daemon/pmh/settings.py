@@ -38,6 +38,25 @@ DEFAULTS = {
     "tunnel_mode": "off",  # off | quick | token
     "tunnel_hostname": "",
     "visitor_lan": True,  # False: visitor page only reachable through the tunnel
+    # songs
+    "songs_enabled": True,
+    "visitor_songs": "approve",  # off | approve | auto
+    "visitor_youtube": True,
+    "visitor_upload": True,
+    "song_max_seconds": 360,
+    "song_cooldown_seconds": 1200,
+    "song_pause_show": True,
+    "audio_latency_ms": 150,
+    "songs_max_library": 60,
+    # AI show planning
+    "ai_provider": "none",  # none | anthropic | openai
+    "ai_model": "claude-opus-5-5",
+    "ai_base_url": "",
+    "ai_effort": "low",
+    "ai_nightly_tokens": 60000,
+    "ai_song_tokens": 8000,
+    "ai_reset_hour": 12,
+    "ai_for_visitor_songs": True,
 }
 
 # field -> validator returning the cleaned value or raising ValueError
@@ -102,6 +121,18 @@ def _hostname(v):
     raise ValueError("expected a hostname like paint.example.com")
 
 
+def _ai_model(v):
+    if isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9._:/\-]{0,100}", v):
+        return v
+    raise ValueError("letters, digits and . _ : / - only")
+
+
+def _ai_url(v):
+    if v == "" or (isinstance(v, str) and len(v) < 200 and re.fullmatch(r"https?://[A-Za-z0-9.\-:\[\]]+(/[A-Za-z0-9._~/\-]*)?", v)):
+        return v.rstrip("/")
+    raise ValueError("expected an http(s) URL like https://api.openai.com/v1")
+
+
 VALIDATORS = {
     "visitor_enabled": _bool,
     "visitor_port": _int(1024, 65535),
@@ -125,6 +156,23 @@ VALIDATORS = {
     "tunnel_mode": _choice("off", "quick", "token"),
     "tunnel_hostname": _hostname,
     "visitor_lan": _bool,
+    "songs_enabled": _bool,
+    "visitor_songs": _choice("off", "approve", "auto"),
+    "visitor_youtube": _bool,
+    "visitor_upload": _bool,
+    "song_max_seconds": _int(30, 900),
+    "song_cooldown_seconds": _int(0, 86400),
+    "song_pause_show": _bool,
+    "audio_latency_ms": _int(-2000, 3000),
+    "songs_max_library": _int(5, 500),
+    "ai_provider": _choice("none", "anthropic", "openai"),
+    "ai_model": _ai_model,
+    "ai_base_url": _ai_url,
+    "ai_effort": _choice("low", "medium", "high"),
+    "ai_nightly_tokens": _int(0, 10_000_000),
+    "ai_song_tokens": _int(2000, 200_000),
+    "ai_reset_hour": _int(0, 23),
+    "ai_for_visitor_songs": _bool,
 }
 
 RESTART_KEYS = {"visitor_port", "admin_port", "model_name", "visitor_lan"}

@@ -18,6 +18,24 @@
 <p><b>Effects ✨</b> – animated, WLED-style: Rainbow, Rainbow wave, Color waves, Breathe, Color wipe, Chase, Meteor, Twinkle, Sparkle, Fire, Candy cane, Snowfall, plus Strobe and Police (owner only, because they flash). Pick one, set speed/size and the two colors, then tap a prop or press <i>Whole house</i>. Effects follow your real layout: waves sweep across the house, chases run along each prop's wiring, fire burns hotter near the ground. Painting over a pixel replaces its effect. Visitors get every effect except the flashing ones.</p>
 <p>Save what you made as a <b>Look</b> to bring it back later or load it at startup. <b>Release all to show</b> clears everything and hands the lights back to your sequence. Visitors paint on top of your painting; clearing theirs never touches yours.</p>
 
+<h3>Songs &amp; AI light shows 🎵</h3>
+<p>Add a song by YouTube link, by uploading an MP3, or from FPP's music folder (<i>Songs &amp; AI</i> tab). The plugin then:</p>
+<ol>
+  <li>downloads/converts it once into FPP's music folder (<code>pmh-….mp3</code>);</li>
+  <li><b>analyzes it on the FPP</b> – tempo, beats, bar lines, sections (verse/chorus repeats) and loudness – free, no internet needed;</li>
+  <li>designs the show: if AI is set up, the AI turns that analysis into a choreography plan (which effect and colors each prop gets in each section, and whether it pumps with the bass, kicks on beats or sparkles on drum hits); otherwise the built-in automatic planner does it.</li>
+</ol>
+<p>When a song plays, FPP plays the audio (your speakers or FM transmitter) and the plugin renders the show live, in time with the music. Your running playlist is paused and resumed afterwards. If the lights look early or late, adjust <i>Audio delay</i>. Visitors' painting still goes on top.</p>
+<p><b>YouTube</b>: press <i>Install YouTube downloader</i> once (yt-dlp from GitHub; press it again if YouTube downloads start failing – it needs updates now and then). Downloading from YouTube is against YouTube's terms of service, and playing music in public may need a licence: only play songs you have the right to play.</p>
+<p><b>Visitors</b> can, during their painting turn, pick a song from your library (tick <i>Visitors</i> on a song), paste a YouTube link, or upload an MP3 they say they own. With <i>Need my OK first</i> (the default) nothing is downloaded or played until you press Approve – you see the title and link first. Limits: one request per phone per 20 minutes, 5 songs being prepared at once, songs up to 6 minutes, uploads up to 25 MB (re-encoded before FPP touches them).</p>
+<h4>AI and your token limit</h4>
+<ul>
+  <li>Choose <b>Claude</b> (paste an Anthropic API key; default model <code>claude-opus-5-5</code>) or any <b>OpenAI-compatible</b> endpoint (OpenAI, Google Gemini's OpenAI endpoint, a local Ollama at <code>http://…:11434/v1</code>, …).</li>
+  <li>The AI only sees the song title, tempo, section timings and your prop names – never the audio. A plan costs a few thousand tokens and is made once per song, then kept.</li>
+  <li><b>Hard limits:</b> <i>Max tokens per night</i> (the night starts at the hour you choose) and <i>Max tokens per song</i>. Before each call the plugin counts the request exactly (Claude) or estimates it high (others), caps the reply so the total fits both limits, and reserves that worst case before sending. If it doesn't fit, no call is made and the song gets the automatic plan. For OpenAI-compatible services that report more usage than estimated, the real number is recorded, so the next songs get less room.</li>
+  <li>The usage meter on the Songs tab shows tonight's total and each call.</li>
+</ul>
+
 <h3>Visitor mode and security</h3>
 <ul>
   <li>Visitors use their phone at <code>http://&lt;this FPP&gt;:8099</code> on your network, or at your public address if Internet access is on (below). They never see FPP's own pages.</li>
@@ -46,6 +64,8 @@
   <li><b>Painting shows on the canvas but not on the lights</b> – create the overlay model and restart FPP. If you changed your layout in xLights, press Reload layout and then Create / update overlay model again.</li>
   <li><b>Tunnel says “Problem”</b> – check the FPP has internet, press Restart tunnel, and for a fixed address re-check the token. The plugin log has cloudflared's messages.</li>
   <li><b>Effects look jerky on the lights</b> – very large layouts can be slow to animate on a Raspberry Pi; the plugin drops to 10 frames per second automatically. Apply effects to fewer props for smoother motion.</li>
+  <li><b>A song shows “Error”</b> – read the message under it. YouTube errors usually mean the downloader needs updating (press Update YouTube downloader) or the video is too long. Press Retry after fixing.</li>
+  <li><b>Song plays but the lights don't follow</b> – the overlay model must exist (Settings &amp; setup). Use Audio delay to line them up.</li>
   <li><b>Painted black does nothing</b> – with “Unpainted lights: keep playing the show”, black means “let the show through”. Choose “Turn off” to make unpainted lights dark instead.</li>
 </ul>
 </div>

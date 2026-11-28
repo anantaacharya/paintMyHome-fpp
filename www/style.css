@@ -55,3 +55,9 @@ body.painting #app { height: 100%; }
 @media (min-width: 640px) { .tools .fx-tool { grid-column: span 8; } .fx-list { grid-template-columns: repeat(6, 1fr); } }
 .fx-panel .row { flex-direction: column; align-items: stretch; gap: 6px; margin-bottom: 8px; }
 .fx-panel .size { min-width: 0; }
+.song-btn { width: 100%; padding: 12px; font-weight: 700; background: #2b2f45; }
+.song-list { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow: auto; margin-bottom: 8px; }
+.song-list button { text-align: left; }
+.song-mine { font-weight: 700; color: var(--accent); margin: 4px 0; }
+#song-panel label { display: block; margin: 8px 0; font-size: 14px; }
+#song-panel input[type=file] { margin-top: 6px; max-width: 100%; }

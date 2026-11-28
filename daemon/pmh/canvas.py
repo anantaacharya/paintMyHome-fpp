@@ -206,6 +206,7 @@ class Canvas:
             self.anim: Animation | None = None
             self.fxctx = FxContext(layout)
             self.version = 0
+            self.show_source = getattr(self, "show_source", None)  # () -> (renderer|None, t)
 
     # ----------------------------------------------------------------- compose
     def composite(self, now=None):
@@ -222,6 +223,10 @@ class Canvas:
                         al[i] = 1
             t = time.monotonic() if now is None else now
             self._render_fx(self.base, rgb, t)
+            if self.show_source:  # song show sits above the owner's painting, below visitors
+                renderer, st = self.show_source()
+                if renderer is not None:
+                    renderer.render(st, rgb, al)
             v = self.visitor
             for i in range(len(al)):
                 if v.alpha[i]:
@@ -250,7 +255,9 @@ class Canvas:
                 rgb[i * 3 + 2] = b & 255
 
     def animating(self) -> bool:
-        return self.anim is not None or self.base.has_fx() or self.visitor.has_fx()
+        if self.anim is not None or self.base.has_fx() or self.visitor.has_fx():
+            return True
+        return bool(self.show_source) and self.show_source()[0] is not None
 
     # --------------------------------------------------------------------- ops
     def apply(self, ops, *, owner: bool, allowed_models=None, max_brightness=255):
