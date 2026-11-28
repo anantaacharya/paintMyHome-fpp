@@ -68,7 +68,8 @@
       var tr = el("tr"), c1 = el("td"), c2 = el("td"), c3 = el("td"), c4 = el("td"), c5 = el("td");
       c1.appendChild(el("div", m.title));
       c1.appendChild(el("div", (m.duration ? fmt(m.duration) + " · " : "") + (m.bpm ? Math.round(m.bpm) + " BPM · " : "") +
-        m.source + (m.requested_by ? " · from " + m.requested_by : ""), "pmh-muted"));
+        m.source + (m.source === "youtube" ? (m.audio ? " (temporary audio)" : " (audio deleted; re-downloads when played)") : "") +
+        (m.requested_by ? " · from " + m.requested_by : ""), "pmh-muted"));
       c2.appendChild(el("span", STATUS[m.status] || m.status, "pmh-tag" + (m.status === "error" ? " err" : m.status === "ready" ? " ok" : "")));
       if (m.error) c2.appendChild(el("div", m.error, "pmh-muted"));
       if (m.status === "ready") {

@@ -33,6 +33,7 @@ YT_RE = re.compile(
 ID_RE = re.compile(r"^(yt|up|fl)-[A-Za-z0-9_-]{6,20}$")
 YTDLP_URL = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp"
 MAX_UPLOAD = 25 * 1024 * 1024
+YT_AUDIO_MAX_AGE = 24 * 3600  # YouTube audio is temporary: deleted after playing, or after this
 
 
 class SongError(Exception):
@@ -135,7 +136,8 @@ class SongLibrary:
     # ----------------------------------------------------------------- list
     def list(self, public_only=False) -> list[dict]:
         with self._lock:
-            out = [dict(m) for m in self._meta.values() if not public_only or (m.get("public") and m.get("status") == "ready")]
+            out = [dict(m, audio=self.has_audio(m["id"])) for m in self._meta.values()
+                   if not public_only or (m.get("public") and m.get("status") == "ready")]
         out.sort(key=lambda m: m.get("created", 0), reverse=True)
         if public_only:
             return [{"id": m["id"], "title": m["title"], "duration": m.get("duration")} for m in out]
@@ -231,6 +233,44 @@ class SongLibrary:
             self._save_meta(sid)
         self._jobs.put(sid)
 
+    # ------------------------------------------------- temporary YouTube audio
+    def has_audio(self, sid) -> bool:
+        return os.path.exists(self.audio_path(sid))
+
+    def refetch(self, sid):
+        """Ready song whose temporary audio was deleted: download it again (no AI tokens)."""
+        with self._lock:
+            m = self._meta.get(sid)
+            if not m or m["status"] != "ready" or self.has_audio(sid):
+                return
+            m.update(status="queued", error="")
+            self._save_meta(sid)
+        self._jobs.put(sid)
+
+    def drop_temp_audio(self, sid):
+        """Delete YouTube audio once it has played: only the light sequence data is kept."""
+        m = self.get(sid)
+        if m and m["source"] == "youtube":
+            try:
+                os.remove(self.audio_path(sid))
+                log.info("deleted temporary YouTube audio for %s", sid)
+            except FileNotFoundError:
+                pass
+
+    def sweep(self, keep=()):
+        """Delete YouTube audio older than YT_AUDIO_MAX_AGE that isn't playing or queued."""
+        now = time.time()
+        for m in self.list():
+            if m["source"] != "youtube" or m["id"] in keep:
+                continue
+            p = self.audio_path(m["id"])
+            try:
+                if now - os.path.getmtime(p) > YT_AUDIO_MAX_AGE:
+                    os.remove(p)
+                    log.info("deleted expired YouTube audio for %s", m["id"])
+            except FileNotFoundError:
+                pass
+
     def set_public(self, sid, public: bool):
         self._update(sid, public=bool(public))
 
@@ -300,9 +340,13 @@ class SongLibrary:
             analysis = audio.analyze(dst, s["song_max_seconds"])
             self._write(sid, "analysis.json", analysis)
             self._update(sid, duration=analysis["duration"], bpm=analysis["bpm"])
+        m = self.get(sid)
+        if self._read(sid, "plan.json") and not m.get("force_ai") and not m.get("force_rules"):
+            # audio was re-fetched for a replay: the sequence is already designed
+            self._update(sid, status="ready", error="")
+            return
         self._update(sid, status="planning")
         layout = self.layout_fn()
-        m = self.get(sid)
         plan, planner, tokens, note = None, "rules", 0, ""
         want_ai = not m.get("force_rules") and self.planner.enabled() and (
             m.get("force_ai") or not m.get("requested_by") or s["ai_for_visitor_songs"])
@@ -449,6 +493,7 @@ class Player:
                 self._cmd("Resume Playlist", [])
             except (urllib.error.URLError, OSError):
                 pass
+        self.lib.drop_temp_audio(cur["id"])
         self.log_event("song", f"'{cur['title']}' {why}")
 
     def position(self):
@@ -478,6 +523,9 @@ class Player:
                 return
             if m["status"] != "ready":
                 return  # still preparing: wait
+            if not self.lib.has_audio(sid):
+                self.lib.refetch(sid)  # temporary YouTube audio was deleted: fetch it again
+                return
             self.queue.pop(0)
         try:
             self.start(sid, make_renderer)

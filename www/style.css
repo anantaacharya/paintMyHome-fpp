@@ -61,3 +61,4 @@ body.painting #app { height: 100%; }
 .song-mine { font-weight: 700; color: var(--accent); margin: 4px 0; }
 #song-panel label { display: block; margin: 8px 0; font-size: 14px; }
 #song-panel input[type=file] { margin-top: 6px; max-width: 100%; }
+.yt-note { font-size: 13px; margin: 6px 0 0; }

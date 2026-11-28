@@ -40,11 +40,18 @@
 				"where": "plugin log (logs/fpp-paint-my-house.log); the in-memory activity list clears on restart"
 			},
 			{
-				"what": "Songs visitors upload or request, with the name they typed",
+				"what": "MP3s visitors upload, with the name they typed (YouTube audio is deleted after playing)",
 				"about": "visitors",
 				"keptDays": null,
 				"canDelete": true,
 				"where": "music/pmh-*.mp3 and plugindata/fpp-paint-my-house/songs/ (Songs tab → Delete)"
+			},
+			{
+				"what": "Temporary YouTube audio, deleted after it plays or within 24 hours",
+				"about": "visitors",
+				"keptDays": 1,
+				"canDelete": true,
+				"where": "music/pmh-yt-*.mp3"
 			}
 		],
 		"sensors": [],

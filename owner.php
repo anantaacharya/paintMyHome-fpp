@@ -158,6 +158,7 @@ $pmhBase = 'plugin.php?plugin=fpp-paint-my-house&nopage=1&file=';
         <label>YouTube link
           <input type="text" id="pmh-yt" class="pmh-input" placeholder="https://www.youtube.com/watch?v=…"></label>
         <div class="pmh-row"><button id="pmh-yt-add">Add</button></div>
+        <p class="pmh-muted">The song's audio is downloaded only temporarily, to build the light sequence and play it on the house. It is deleted right after it plays (or within 24 hours if it doesn't play) and is never shared or published. Only the light-show timing (beats and sections) is kept. Replaying it later downloads the audio again (no extra AI tokens).</p>
         <label>Upload an MP3 you own <input type="file" id="pmh-mp3" accept="audio/mpeg,.mp3"></label>
         <label>Or from FPP's music folder
           <select id="pmh-music-file"><option value="">(choose)</option></select></label>

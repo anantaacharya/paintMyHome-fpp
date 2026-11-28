@@ -258,6 +258,11 @@ class App:
                 changed = True
             if len(self.cooldown) > 2000:
                 self.cooldown = {k: v for k, v in self.cooldown.items() if v > now}
+        if now - getattr(self, "_last_sweep", 0) > 600:  # expire temporary YouTube audio
+            self._last_sweep = now
+            ps = self.player.status()
+            keep = set(ps["queue"]) | ({ps["playing"]["id"]} if ps["playing"] else set())
+            self.songs.sweep(keep)
         if changed:
             self.notify()
 

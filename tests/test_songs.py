@@ -298,3 +298,56 @@ def test_show_layer_drives_canvas(app, song_mp3, monkeypatch):
     assert [x["id"] for x in lst] == [sid] and set(lst[0]) == {"id", "title", "duration"}
     app.player.current["start"] -= 1000  # song over
     assert app.player.position() == (None, 0.0) and app.player.current is None
+
+
+@needs_ffmpeg
+def test_youtube_audio_is_temporary(app, song_mp3, monkeypatch):
+    # stand-in yt-dlp: "downloads" the test song and prints a title
+    os.makedirs(app.songs.bin_dir, exist_ok=True)
+    count = os.path.join(app.songs.bin_dir, "count")
+    with open(os.path.join(app.songs.bin_dir, "yt-dlp"), "w") as f:
+        f.write(f"""import sys, shutil, os
+out = sys.argv[sys.argv.index("-o") + 1].replace("%(ext)s", "m4a")
+shutil.copy({song_mp3!r}, out)
+open({count!r}, "a").write("x")
+print("Fake Carol")
+""")
+    m = app.songs.add_youtube("https://youtu.be/dQw4w9WgXcQ", public=True)
+    sid = m["id"]
+    m = wait_status(app, sid, ("ready", "error"))
+    assert m["status"] == "ready" and m["title"] == "Fake Carol", m
+    assert app.songs.has_audio(sid) and open(count).read() == "x"
+    plan_before = app.songs._read(sid, "plan.json")
+
+    monkeypatch.setattr(app.player, "_cmd", lambda name, args: "Playing")
+    monkeypatch.setattr(app.player, "_status", lambda: {"status_name": "idle"})
+    app.player.enqueue(sid)
+    app.player.tick(app.make_renderer)
+    assert app.player.current
+    app.player.stop("finished")
+    # audio gone right after playing; the light sequence is kept
+    assert not app.songs.has_audio(sid)
+    assert app.songs.get(sid)["status"] == "ready" and app.songs._read(sid, "analysis.json")
+    assert app.songs.list()[0]["audio"] is False
+
+    # replay: audio is fetched again, plan is reused (no planning / AI tokens)
+    app.player.enqueue(sid)
+    app.player.tick(app.make_renderer)  # triggers re-download, doesn't play yet
+    assert app.player.current is None
+    wait_status(app, sid, ("ready",))
+    for _ in range(50):
+        if app.songs.has_audio(sid):
+            break
+        time.sleep(0.1)
+    assert open(count).read() == "xx"
+    assert app.songs._read(sid, "plan.json") == plan_before
+    app.player.tick(app.make_renderer)
+    assert app.player.current and app.player.current["id"] == sid
+    app.player.current = None  # pretend it was cut off: the sweep still deletes it after 24 h
+
+    old = time.time() - 25 * 3600
+    os.utime(app.songs.audio_path(sid), (old, old))
+    app.songs.sweep(keep={sid})
+    assert app.songs.has_audio(sid)  # queued/playing songs are left alone
+    app.songs.sweep()
+    assert not app.songs.has_audio(sid)
