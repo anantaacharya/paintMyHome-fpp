@@ -9,15 +9,37 @@
     var o = { method: method, headers: {}, credentials: "same-origin" };
     if (body !== undefined) { o.headers["Content-Type"] = "application/json"; o.body = JSON.stringify(body); }
     return fetch(API + path, o).then(function (r) {
-      return r.json().catch(function () { return { ok: false, error: "HTTP " + r.status }; });
-    });
+      return r.text().then(function (t) {
+        var j;
+        try { j = JSON.parse(t); } catch (x) { j = null; }
+        if (!j || typeof j !== "object") j = { ok: false, error: "HTTP " + r.status + ": " + (t || "").replace(/<[^>]*>/g, " ").trim().slice(0, 200) };
+        j._status = r.status;
+        if (!r.ok && j.ok === undefined) j.ok = false;
+        return j;
+      });
+    }, function (e) { return { ok: false, error: "Network error: " + e.message }; });
+  }
+  // Always a readable reason, whatever the server sent back.
+  function errText(r) {
+    var m = r.error || r.message || r.Message;
+    if (!m) return "HTTP " + r._status + ": " + JSON.stringify(r).slice(0, 200);
+    try {
+      var j = JSON.parse(m);
+      if (j && typeof j === "object") return Object.keys(j).map(function (k) { return k + ": " + j[k]; }).join("; ");
+    } catch (x) {}
+    return String(m);
+  }
+  function num(id, label, problems) {
+    var v = parseInt($(id).value, 10);
+    if (isNaN(v)) problems.push(label + " needs a number");
+    return v;
   }
   function el(tag, text, cls) { var e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
   function fmt(sec) { sec = Math.max(0, Math.round(sec || 0)); return Math.floor(sec / 60) + ":" + ("0" + sec % 60).slice(-2); }
   function msg(id, text) { $(id).textContent = text || ""; }
   function song(action, id, arg) {
     return req("POST", "song", { action: action, id: id || "", arg: arg }).then(function (r) {
-      if (!r.ok) msg("pmh-song-msg", r.error || "Failed");
+      if (!r.ok) msg("pmh-song-msg", errText(r));
       refresh();
       return r;
     });
@@ -117,6 +139,9 @@
       if (r[0] && r[0].library) { statusSettings = r[1].settings; data = r[0]; render(); }
     }).catch(function () {});
   }
+  var tabBtn = document.querySelector('.pmh-tabs button[data-tab="songs"]');
+  if (tabBtn) tabBtn.addEventListener("click", function () { refresh(); });
+
   function loop() {
     var on = !$("tab-songs").hidden;
     (on ? refresh() : Promise.resolve()).then(function () { setTimeout(loop, on ? 1000 : 3000); });
@@ -128,16 +153,19 @@
   });
   $("pmh-ai-form").addEventListener("submit", function (e) {
     e.preventDefault();
+    var problems = [];
     var ch = {
       ai_provider: $("ai-provider").value, ai_model: $("ai-model").value.trim(), ai_base_url: $("ai-base").value.trim(),
-      ai_effort: $("ai-effort").value, ai_nightly_tokens: parseInt($("ai-nightly").value, 10),
-      ai_song_tokens: parseInt($("ai-song").value, 10), ai_reset_hour: parseInt($("ai-reset").value, 10),
+      ai_effort: $("ai-effort").value, ai_nightly_tokens: num("ai-nightly", "Max tokens per night", problems),
+      ai_song_tokens: num("ai-song", "Max tokens per song", problems), ai_reset_hour: num("ai-reset", "Night starts at", problems),
       ai_for_visitor_songs: $("ai-visitors").checked,
     };
+    if (problems.length) { msg("ai-msg", "Not saved — " + problems.join("; ")); return; }
     var key = $("ai-key").value.trim();
     if (key) ch.ai_key = key;
+    msg("ai-msg", "Saving…");
     req("PUT", "settings", ch).then(function (r) {
-      if (!r.ok) { var m = r.error; try { var j = JSON.parse(m); m = Object.keys(j).map(function (k) { return k + ": " + j[k]; }).join("; "); } catch (x) {} msg("ai-msg", "Not saved — " + m); return; }
+      if (!r.ok) { msg("ai-msg", "Not saved — " + errText(r)); return; }
       $("ai-key").value = ""; msg("ai-msg", "Saved."); formsLoaded = false; refresh();
     });
   });
@@ -147,7 +175,7 @@
     ["songs_enabled", "visitor_youtube", "visitor_upload", "song_pause_show"].forEach(function (k) { ch[k] = $("set-" + k).checked; });
     ch.visitor_songs = $("set-visitor_songs").value;
     ["song_max_seconds", "song_cooldown_seconds", "audio_latency_ms"].forEach(function (k) { ch[k] = parseInt($("set-" + k).value, 10); });
-    req("PUT", "settings", ch).then(function (r) { msg("song-rules-msg", r.ok ? "Saved." : "Not saved — " + r.error); formsLoaded = false; });
+    req("PUT", "settings", ch).then(function (r) { msg("song-rules-msg", r.ok ? "Saved." : "Not saved — " + errText(r)); formsLoaded = false; });
   });
   $("pmh-yt-add").addEventListener("click", function () {
     var u = $("pmh-yt").value.trim(); if (!u) return;

@@ -11,10 +11,16 @@
     var o = { method: method, headers: {}, credentials: "same-origin" };
     if (body !== undefined) { o.headers["Content-Type"] = "application/json"; o.body = JSON.stringify(body); }
     return fetch(API + path, o).then(function (r) {
-      return r.json().catch(function () { return { ok: false, error: "HTTP " + r.status }; }).then(function (j) {
-        j._status = r.status; return j;
+      return r.text().then(function (t) {
+        var j;
+        try { j = JSON.parse(t); } catch (x) { j = null; }
+        if (!j || typeof j !== "object") j = { ok: false, error: "HTTP " + r.status + ": " + (t || "").replace(/<[^>]*>/g, " ").trim().slice(0, 200) };
+        if (j.ok === undefined && !r.ok) j.ok = false;
+        if (j.ok === false && !j.error) j.error = j.message || ("HTTP " + r.status + ": " + JSON.stringify(j).slice(0, 200));
+        j._status = r.status;
+        return j;
       });
-    });
+    }, function (e) { return { ok: false, error: "Network error: " + e.message }; });
   }
   function alertMsg(msg, kind) {
     var a = $("pmh-alert");
