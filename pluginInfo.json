@@ -1,5 +1,4 @@
 {
-	"$schema": "https://raw.githubusercontent.com/FalconChristmas/fpp-plugin-Template/master/pluginInfo.schema.json",
 	"repoName": "fpp-paint-my-house",
 	"name": "Paint My House",
 	"author": "Ananta Acharya",
@@ -59,7 +58,7 @@
 		"systemChanges": [
 			{
 				"kind": "download",
-				"what": "Downloads cloudflared and yt-dlp from GitHub when you press their Install buttons"
+				"what": "Downloads cloudflared and yt-dlp from GitHub, and installs ffmpeg, numpy (apt) and the anthropic library (pip), only when you press their Install buttons"
 			},
 			{
 				"kind": "tunnel",
@@ -84,14 +83,5 @@
 			"branch": "main",
 			"sha": ""
 		}
-	],
-	"dependencies": {
-		"packages": [
-			"ffmpeg",
-			"python3-numpy"
-		],
-		"python": [
-			"anthropic"
-		]
-	}
+	]
 }

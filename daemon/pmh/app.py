@@ -23,6 +23,7 @@ from .effects import effect_list
 from .ai import Planner
 from .show import ShowRenderer
 from .songs import Player, SongError, SongLibrary
+from .tools import ToolInstaller
 
 log = logging.getLogger("pmh")
 LOOK_RE = re.compile(r"^[A-Za-z0-9 _\-]{1,40}$")
@@ -75,6 +76,7 @@ class App:
         self.songs = SongLibrary(data_dir, music_dir or os.path.join(os.path.dirname(fpp_config_dir), "music"),
                                  self.settings, self.ai, lambda: self.layout, self.log_event)
         self.player = Player(fpp_api, self.songs, self.settings, self.log_event)
+        self.tools = ToolInstaller(self.log_event)
         self.canvas.show_source = self.player.position
         self.song_requests: dict[str, dict] = {}  # device -> {sid, t}
 
@@ -407,7 +409,8 @@ class App:
         return ShowRenderer(self.layout, self.canvas.fxctx, analysis, plan, 255)
 
     def songs_status(self) -> dict:
-        return {"library": self.songs.list(), "player": self.player.status(), "tools": self.songs.tools(),
+        return {"library": self.songs.list(), "player": self.player.status(),
+                "tools": dict(self.tools.status(), ytdlp=bool(self.songs.ytdlp())),
                 "ai": self.ai.status(), "musicFiles": self.songs.music_files()}
 
     def owner_song(self, action: str, sid: str = "", arg=None) -> dict:
@@ -459,6 +462,12 @@ class App:
                     self.player.stop("deleted")
                 self.player.remove(sid)
                 lib.delete(sid)
+                return {"ok": True}
+            elif action == "install_tools":
+                try:
+                    self.tools.start(want_ai=bool(arg) or self.settings["ai_provider"] == "anthropic")
+                except RuntimeError as e:
+                    raise SongError(str(e)) from e
                 return {"ok": True}
             elif action == "install_ytdlp":
                 return {"ok": True, "version": lib.install_ytdlp()}

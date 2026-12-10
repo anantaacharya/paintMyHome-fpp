@@ -159,7 +159,10 @@ class Planner:
         return max_out
 
     def _anthropic(self, title: str, user: str):
-        import anthropic
+        try:
+            import anthropic
+        except ImportError as e:
+            raise RuntimeError("Claude library not installed (Songs tab → Install song tools)") from e
 
         s = self.settings
         client = anthropic.Anthropic(api_key=self._key(), max_retries=1, timeout=120)

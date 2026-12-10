@@ -167,7 +167,11 @@ $pmhBase = 'plugin.php?plugin=fpp-paint-my-house&nopage=1&file=';
         <p id="pmh-song-msg" class="pmh-muted"></p>
         <h4>Tools on this FPP</h4>
         <p id="pmh-song-tools" class="pmh-muted"></p>
-        <div class="pmh-row"><button id="pmh-ytdlp-install">Install YouTube downloader</button></div>
+        <div class="pmh-row">
+          <button id="pmh-tools-install">Install song tools</button>
+          <button id="pmh-ytdlp-install">Install YouTube downloader</button>
+        </div>
+        <pre id="pmh-tools-log" class="pmh-log" hidden></pre>
       </div>
 
       <div class="pmh-card pmh-wide">

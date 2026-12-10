@@ -64,3 +64,4 @@
 .pmh .pmh-tag.err { background: #fee2e2; color: var(--pmh-bad); }
 .pmh .pmh-tag.ok { background: #dcfce7; color: var(--pmh-ok); }
 .pmh #tab-songs label { display: block; margin: 6px 0; }
+.pmh .pmh-log { max-height: 220px; overflow: auto; background: #111827; color: #d1d5db; font-size: 12px; padding: 8px; border-radius: 6px; white-space: pre-wrap; }

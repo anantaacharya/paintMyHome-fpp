@@ -351,3 +351,62 @@ print("Fake Carol")
     assert app.songs.has_audio(sid)  # queued/playing songs are left alone
     app.songs.sweep()
     assert not app.songs.has_audio(sid)
+
+
+def test_works_without_optional_tools(tmp_path):
+    """Painting/visitors must work on an FPP with no numpy, ffmpeg or anthropic."""
+    code = f"""
+import sys, importlib.abc
+class Block(importlib.abc.MetaPathFinder):
+    def find_spec(self, name, path, target=None):
+        if name.split('.')[0] in ('numpy', 'anthropic'):
+            raise ImportError('blocked: ' + name)
+sys.meta_path.insert(0, Block())
+sys.path.insert(0, {os.path.join(os.path.dirname(HERE), 'daemon')!r})
+import os, shutil, time
+shutil.which = lambda n: None  # no ffmpeg either
+from pmh.app import App
+os.makedirs({str(tmp_path / 'config')!r}, exist_ok=True)
+shutil.copy({FIXTURE!r}, {str(tmp_path / 'config' / 'virtualdisplaymap')!r})
+a = App({str(tmp_path / 'data')!r}, {str(tmp_path / 'config')!r}, 'http://127.0.0.1:9', {str(tmp_path)!r})
+a.owner_paint([{{"t": "effect", "fx": "rainbow", "m": -1}}])
+assert a.canvas.animating()
+st = a.songs_status()["tools"]
+assert not st["numpy"] and not st["anthropic"] and not st["ffmpeg"], st
+m = a.songs.add_upload(b"ID3" + b"x" * 5000, "a.mp3")
+for _ in range(50):
+    m = a.songs.get(m["id"])
+    if m["status"] == "error":
+        break
+    time.sleep(0.1)
+assert "Install song tools" in m["error"], m
+print("OK")
+"""
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert out.stdout.strip().endswith("OK"), out.stderr[-2000:]
+
+
+def test_tool_installer_reports_progress_and_failure(monkeypatch):
+    from pmh import tools
+    events = []
+    inst = tools.ToolInstaller(lambda k, m: events.append(m))
+    ran = []
+
+    def fake_cmd(args, timeout):
+        ran.append(args)
+        inst._say("$ " + " ".join(args))
+        return 1 if "pip" in args else 0
+    monkeypatch.setattr(inst, "_cmd", fake_cmd)
+    monkeypatch.setattr(tools.shutil, "which", lambda n: None)
+    monkeypatch.setattr(tools, "have_numpy", lambda: False)
+    monkeypatch.setattr(tools, "have_anthropic", lambda: False)
+    inst.start(want_ai=True)
+    for _ in range(50):
+        if not inst.running:
+            break
+        time.sleep(0.05)
+    assert ran[0][:2] == ["apt-get", "install"] and "ffmpeg" in ran[0] and "python3-numpy" in ran[0]
+    assert any("--break-system-packages" in a for a in ran)
+    st = inst.status()
+    assert st["ok"] is False and "OpenAI-compatible" in st["log"]
+    assert "problems" in events[-1]

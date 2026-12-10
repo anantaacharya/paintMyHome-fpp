@@ -125,13 +125,6 @@ class SongLibrary:
         os.replace(tmp, dest)
         return out.stdout.strip()
 
-    def tools(self) -> dict:
-        try:
-            import numpy  # noqa: F401
-            np_ok = True
-        except ImportError:
-            np_ok = False
-        return {"ffmpeg": bool(shutil.which("ffmpeg")), "numpy": np_ok, "ytdlp": bool(self.ytdlp())}
 
     # ----------------------------------------------------------------- list
     def list(self, public_only=False) -> list[dict]:
@@ -318,6 +311,9 @@ class SongLibrary:
 
     def _prepare(self, sid, m):
         s = self.settings
+        from .tools import have_numpy
+        if not shutil.which("ffmpeg") or not have_numpy():
+            raise SongError("song tools aren't installed yet (owner: Songs tab → Install song tools)")
         dst = self.audio_path(sid)
         if not os.path.exists(dst):
             self._update(sid, status="downloading")

@@ -64,7 +64,13 @@
     // tools
     var t = data.tools;
     $("pmh-song-tools").textContent = "ffmpeg: " + (t.ffmpeg ? "✓" : "missing") + " · numpy: " + (t.numpy ? "✓" : "missing") +
-      " · YouTube downloader: " + (t.ytdlp ? "✓" : "not installed") + " · Claude SDK: " + (data.ai.sdk ? "✓" : "missing");
+      " · YouTube downloader: " + (t.ytdlp ? "✓" : "not installed") + " · Claude library: " + (t.anthropic ? "✓" : "not installed") +
+      (t.running ? " · installing…" : t.ok === false ? " · last install had problems (see below)" : "");
+    var need = !t.ffmpeg || !t.numpy || (!t.anthropic && $("ai-provider").value === "anthropic");
+    $("pmh-tools-install").disabled = t.running;
+    $("pmh-tools-install").textContent = t.running ? "Installing…" : need ? "Install song tools" : "Song tools installed ✓";
+    $("pmh-tools-log").hidden = !t.log;
+    if (t.log && $("pmh-tools-log").textContent !== t.log) { $("pmh-tools-log").textContent = t.log; $("pmh-tools-log").scrollTop = 1e9; }
     $("pmh-ytdlp-install").textContent = t.ytdlp ? "Update YouTube downloader" : "Install YouTube downloader";
     // music files
     var sel = $("pmh-music-file"), key = data.musicFiles.join("|");
@@ -199,6 +205,10 @@
     this.value = "";
   });
   $("pmh-song-stop").addEventListener("click", function () { song("stop"); });
+  $("pmh-tools-install").addEventListener("click", function () {
+    msg("pmh-song-msg", "Installing ffmpeg and numpy" + ($("ai-provider").value === "anthropic" ? " and the Claude library" : "") + " — this can take several minutes on a Pi.");
+    song("install_tools", "", $("ai-provider").value === "anthropic");
+  });
   $("pmh-ytdlp-install").addEventListener("click", function () {
     var b = this; b.disabled = true; msg("pmh-song-msg", "Downloading yt-dlp from GitHub…");
     song("install_ytdlp").then(function (r) { b.disabled = false; if (r.ok) msg("pmh-song-msg", "Installed yt-dlp " + (r.version || "")); });
