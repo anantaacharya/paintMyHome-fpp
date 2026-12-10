@@ -170,7 +170,7 @@
     var key = $("ai-key").value.trim();
     if (key) ch.ai_key = key;
     msg("ai-msg", "Saving…");
-    req("PUT", "settings", ch).then(function (r) {
+    req("PUT", "config", ch).then(function (r) {
       if (!r.ok) { msg("ai-msg", "Not saved — " + errText(r)); return; }
       $("ai-key").value = ""; msg("ai-msg", "Saved."); formsLoaded = false; refresh();
     });
@@ -181,7 +181,7 @@
     ["songs_enabled", "visitor_youtube", "visitor_upload", "song_pause_show"].forEach(function (k) { ch[k] = $("set-" + k).checked; });
     ch.visitor_songs = $("set-visitor_songs").value;
     ["song_max_seconds", "song_cooldown_seconds", "audio_latency_ms"].forEach(function (k) { ch[k] = parseInt($("set-" + k).value, 10); });
-    req("PUT", "settings", ch).then(function (r) { msg("song-rules-msg", r.ok ? "Saved." : "Not saved — " + errText(r)); formsLoaded = false; });
+    req("PUT", "config", ch).then(function (r) { msg("song-rules-msg", r.ok ? "Saved." : "Not saved — " + errText(r)); formsLoaded = false; });
   });
   $("pmh-yt-add").addEventListener("click", function () {
     var u = $("pmh-yt").value.trim(); if (!u) return;

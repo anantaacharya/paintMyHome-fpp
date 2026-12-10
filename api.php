@@ -67,7 +67,7 @@ function getEndpointsfpppaintmyhouse() {
         array('method' => 'GET', 'endpoint' => 'layout', 'callback' => 'pmhLayout'),
         array('method' => 'GET', 'endpoint' => 'frame', 'callback' => 'pmhFrame'),
         array('method' => 'GET', 'endpoint' => 'model', 'callback' => 'pmhModel'),
-        array('method' => 'PUT', 'endpoint' => 'settings', 'callback' => 'pmhSettings'),
+        array('method' => 'PUT', 'endpoint' => 'config', 'callback' => 'pmhSettings'),
         array('method' => 'POST', 'endpoint' => 'paint', 'callback' => 'pmhPaint'),
         array('method' => 'POST', 'endpoint' => 'action', 'callback' => 'pmhAction'),
         array('method' => 'POST', 'endpoint' => 'looks/:op', 'callback' => 'pmhLooks'),

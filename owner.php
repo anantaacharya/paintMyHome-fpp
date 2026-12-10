@@ -1,7 +1,13 @@
 <?php
-$pmhBase = 'plugin.php?plugin=fpp-paint-my-house&nopage=1&file=';
+if (!function_exists('pmhAsset')) {
+    // Versioned URL so browsers pick up a plugin update without a hard refresh.
+    function pmhAsset($f) {
+        $p = __DIR__ . '/' . $f;
+        return 'plugin.php?plugin=fpp-paint-my-house&nopage=1&file=' . $f . '&v=' . (is_file($p) ? filemtime($p) : 0);
+    }
+}
 ?>
-<link rel="stylesheet" href="<?= $pmhBase ?>www/owner.css">
+<link rel="stylesheet" href="<?= pmhAsset('www/owner.css') ?>">
 <div id="pmh" class="pmh">
   <div class="pmh-head">
     <h2>Paint My House</h2>
@@ -354,6 +360,6 @@ $pmhBase = 'plugin.php?plugin=fpp-paint-my-house&nopage=1&file=';
     </div>
   </section>
 </div>
-<script src="<?= $pmhBase ?>www/paint.js"></script>
-<script src="<?= $pmhBase ?>www/owner.js"></script>
-<script src="<?= $pmhBase ?>www/owner-songs.js"></script>
+<script src="<?= pmhAsset('www/paint.js') ?>"></script>
+<script src="<?= pmhAsset('www/owner.js') ?>"></script>
+<script src="<?= pmhAsset('www/owner-songs.js') ?>"></script>

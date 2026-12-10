@@ -33,7 +33,7 @@ ROUTES = {
     ("GET", "layout"): ("GET", "/admin/layout"),
     ("GET", "frame"): ("GET", "/admin/frame"),
     ("GET", "model"): ("GET", "/admin/model"),
-    ("PUT", "settings"): ("PUT", "/admin/settings"),
+    ("PUT", "config"): ("PUT", "/admin/settings"),
     ("POST", "paint"): ("POST", "/admin/paint"),
     ("POST", "action"): ("POST", "/admin/action"),
     ("POST", "looks/save"): ("POST", "/admin/looks/save"),
@@ -48,7 +48,7 @@ def render_php(name):
     with open(os.path.join(ROOT, name)) as f:
         s = f.read()
     s = re.sub(r"<\?php.*?\?>", "", s, count=1, flags=re.S)
-    s = s.replace("<?= $pmhBase ?>", "/f/")
+    s = re.sub(r"<\?= pmhAsset\('([^']+)'\) \?>", r"/f/\1", s)
     if not s.lstrip().startswith("<!doctype"):
         s = ("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
              "<title>FPP harness</title><style>body{font-family:system-ui,sans-serif;margin:16px}</style></head><body>"

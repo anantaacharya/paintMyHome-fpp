@@ -111,7 +111,7 @@
     if (ch.tunnel_mode !== "off" && !(status.tunnel && status.tunnel.binaryInstalled)) {
       $("pmh-tunnel-msg").textContent = "Press Install Cloudflare connector first (one-time download, about 40 MB).";
     }
-    req("PUT", "settings", ch).then(function (r) {
+    req("PUT", "config", ch).then(function (r) {
       if (!r.ok) { $("pmh-tunnel-msg").textContent = "Not saved — " + r.error; return; }
       $("pmh-tunnel-token").value = "";
       $("pmh-tunnel-msg").textContent = r.restartDaemon && r.restartDaemon.length ? "Saved. Press Restart service at the top to apply the home-network change." : "Saved.";
@@ -384,12 +384,12 @@
   $("pmh-install-model").addEventListener("click", function () {
     var name = $("set-model_name").value.trim();
     var p = name && status && name !== status.settings.model_name
-      ? req("PUT", "settings", { model_name: name }).then(function () { alertMsg("Model name changed: press Restart service, then create the model again.", "warn"); return false; })
+      ? req("PUT", "config", { model_name: name }).then(function () { alertMsg("Model name changed: press Restart service, then create the model again.", "warn"); return false; })
       : Promise.resolve(true);
     p.then(function (go) { if (go) action("install_model", "Add the overlay model to FPP's Pixel Overlay Models? FPP will need a restart."); });
   });
   $("pmh-toggle-visitors").addEventListener("click", function () {
-    req("PUT", "settings", { visitor_enabled: !status.settings.visitor_enabled }).then(function () { settingsLoaded = false; });
+    req("PUT", "config", { visitor_enabled: !status.settings.visitor_enabled }).then(function () { settingsLoaded = false; });
   });
   $("pmh-restart").addEventListener("click", function () {
     req("POST", "service/restart").then(function () { alertMsg("Restarting service…", ""); setTimeout(function () { settingsLoaded = false; layout = null; pollModel(); }, 2500); });
@@ -459,7 +459,7 @@
     var pin = $("pmh-pin").value.trim();
     if (pin) ch.pin = pin;
     if (ch.pin_enabled && !pin && !status.settings.pin_set) { $("pmh-settings-msg").textContent = "Enter a PIN to turn on PIN access."; return; }
-    req("PUT", "settings", ch).then(function (r) {
+    req("PUT", "config", ch).then(function (r) {
       if (!r.ok) {
         var msg = r.error; try { var errs = JSON.parse(r.error); msg = Object.keys(errs).map(function (k) { return k + ": " + errs[k]; }).join("; "); } catch (x) {}
         $("pmh-settings-msg").textContent = "Not saved — " + msg; return;
@@ -470,7 +470,7 @@
     });
   });
   $("pmh-pin-clear").addEventListener("click", function () {
-    req("PUT", "settings", { pin: "", pin_enabled: false }).then(function () { settingsLoaded = false; });
+    req("PUT", "config", { pin: "", pin_enabled: false }).then(function () { settingsLoaded = false; });
   });
 
   poll(); pollModel(); pollFrame();
