@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import platform
 import shutil
 import subprocess
 import threading
@@ -94,16 +95,24 @@ class ToolInstaller:
             else:
                 self._say("ffmpeg and numpy are already installed")
             if want_ai and not have_anthropic():
-                rc = self._cmd(["python3", "-m", "pip", "install", "--break-system-packages", "--prefer-binary",
-                                "--", "anthropic"], 1800)
+                pip = ["python3", "-m", "pip", "install", "--break-system-packages", "--prefer-binary"]
+                start = len(self.log)
+                rc = self._cmd(pip + ["--", "anthropic"], 1800)
+                if rc != 0 and platform.machine().lower().startswith(("arm", "aarch")):
+                    # piwheels has prebuilt ARM wheels (e.g. pydantic-core) that PyPI lacks
+                    self._say("Retrying with prebuilt Raspberry Pi packages from piwheels.org…")
+                    rc = self._cmd(pip + ["--extra-index-url", "https://www.piwheels.org/simple", "--", "anthropic"], 1800)
                 if rc != 0:
-                    self._say("The Claude library couldn't be installed on this FPP. Songs still work with the "
-                              "automatic planner or an OpenAI-compatible AI endpoint.")
-                ok &= rc == 0
+                    errs = [ln for ln in self.log[start:] if "error" in ln.lower()][:3]
+                    if errs:
+                        self._say("pip said: " + " | ".join(e.strip() for e in errs))
+                    self._say("The Claude library couldn't be installed on this FPP. That's OK: Claude still works "
+                              "through the plugin's built-in connection (same token limits).")
+                # the library is optional: Claude works without it via plain HTTPS
             elif want_ai:
                 self._say("Claude library already installed")
             st = self.status()
-            ok &= st["ffmpeg"] and st["numpy"] and (st["anthropic"] or not want_ai)
+            ok &= st["ffmpeg"] and st["numpy"]
         except Exception as e:  # noqa: BLE001
             self._say(f"error: {e}")
             ok = False

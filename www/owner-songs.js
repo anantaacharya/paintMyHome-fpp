@@ -64,9 +64,9 @@
     // tools
     var t = data.tools;
     $("pmh-song-tools").textContent = "ffmpeg: " + (t.ffmpeg ? "✓" : "missing") + " · numpy: " + (t.numpy ? "✓" : "missing") +
-      " · YouTube downloader: " + (t.ytdlp ? "✓" : "not installed") + " · Claude library: " + (t.anthropic ? "✓" : "not installed") +
+      " · YouTube downloader: " + (t.ytdlp ? "✓" : "not installed") + " · Claude: " + (t.anthropic ? "official library ✓" : "built-in connection ✓") +
       (t.running ? " · installing…" : t.ok === false ? " · last install had problems (see below)" : "");
-    var need = !t.ffmpeg || !t.numpy || (!t.anthropic && $("ai-provider").value === "anthropic");
+    var need = !t.ffmpeg || !t.numpy;
     $("pmh-tools-install").disabled = t.running;
     $("pmh-tools-install").textContent = t.running ? "Installing…" : need ? "Install song tools" : "Song tools installed ✓";
     $("pmh-tools-log").hidden = !t.log;

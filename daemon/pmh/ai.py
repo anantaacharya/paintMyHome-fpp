@@ -159,51 +159,34 @@ class Planner:
         return max_out
 
     def _anthropic(self, title: str, user: str):
-        try:
-            import anthropic
-        except ImportError as e:
-            raise RuntimeError("Claude library not installed (Songs tab → Install song tools)") from e
-
         s = self.settings
-        client = anthropic.Anthropic(api_key=self._key(), max_retries=1, timeout=120)
+        claude = _claude_client(self._key())
         model = s["ai_model"] or "claude-opus-5-5"
         messages = [{"role": "user", "content": user}]
-        try:
-            counted = client.messages.count_tokens(model=model, system=SYSTEM_PROMPT, messages=messages).input_tokens
-        except anthropic.APIStatusError as e:
-            raise RuntimeError(f"Claude API: {e.message}") from e
-        except anthropic.APIConnectionError as e:
-            raise RuntimeError("can't reach the Claude API") from e
+        counted = claude.count_tokens(model=model, system=SYSTEM_PROMPT, messages=messages)
         max_out = self._limits(counted)
         reserve = counted + max_out
         night = self.ledger.reserve(reserve, s["ai_nightly_tokens"], s["ai_reset_hour"])
         actual = reserve  # if anything goes wrong we keep the full reservation as spent
         try:
-            kwargs = dict(
+            # No server-side refusal fallback on purpose: it would re-run the request on a
+            # second model inside the same call, which could exceed the hard token cap.
+            # A refusal here just means the free rule-based plan is used.
+            stop, text, used = claude.create(
                 model=model, max_tokens=max_out, system=SYSTEM_PROMPT, messages=messages,
                 output_config={"effort": s["ai_effort"],
                                "format": {"type": "json_schema", "schema": plan_schema()}},
             )
-            # No server-side refusal fallback on purpose: it would re-run the request on a
-            # second model inside the same call, which could exceed the hard token cap.
-            # A refusal here just means the free rule-based plan is used.
-            resp = client.messages.create(**kwargs)
-            u = resp.usage
-            actual = (u.input_tokens or 0) + (u.output_tokens or 0) + (getattr(u, "cache_creation_input_tokens", 0) or 0) \
-                + (getattr(u, "cache_read_input_tokens", 0) or 0)
-            if resp.stop_reason == "refusal":
+            actual = used
+            if stop == "refusal":
                 raise RuntimeError("the model declined to plan this song")
-            if resp.stop_reason == "max_tokens":
+            if stop == "max_tokens":
                 raise RuntimeError("the plan didn't fit the per-song token limit")
-            text = next((b.text for b in resp.content if b.type == "text"), "")
             return json.loads(text), actual
-        except anthropic.RateLimitError as e:
-            raise RuntimeError("Claude API rate limit; try again later") from e
-        except anthropic.APIStatusError as e:
-            actual = 0 if e.status_code in (400, 401, 403, 404) else actual
-            raise RuntimeError(f"Claude API: {e.message}") from e
-        except anthropic.APIConnectionError as e:
-            raise RuntimeError("can't reach the Claude API") from e
+        except ClaudeError as e:
+            if e.status in (400, 401, 403, 404):
+                actual = 0  # rejected before any generation
+            raise RuntimeError(str(e)) from e
         except ValueError as e:
             raise RuntimeError("the model's plan wasn't valid JSON") from e
         finally:
@@ -252,6 +235,91 @@ class Planner:
                 raise RuntimeError("the model's plan wasn't valid JSON") from e
         finally:
             self.ledger.settle(night, reserve, actual, title, s["ai_reset_hour"])
+
+
+class ClaudeError(Exception):
+    def __init__(self, msg, status=0):
+        super().__init__(msg)
+        self.status = status
+
+
+def _usage_total(u) -> int:
+    g = (lambda k: u.get(k) or 0) if isinstance(u, dict) else (lambda k: getattr(u, k, 0) or 0)
+    return g("input_tokens") + g("output_tokens") + g("cache_creation_input_tokens") + g("cache_read_input_tokens")
+
+
+class _SdkClaude:
+    """Claude through the official anthropic SDK (used whenever it is installed)."""
+
+    def __init__(self, key):
+        import anthropic
+        self.anthropic = anthropic
+        self.client = anthropic.Anthropic(api_key=key, max_retries=1, timeout=120)
+
+    def _wrap(self, fn):
+        a = self.anthropic
+        try:
+            return fn()
+        except a.RateLimitError as e:
+            raise ClaudeError("Claude API rate limit; try again later", 429) from e
+        except a.APIStatusError as e:
+            raise ClaudeError(f"Claude API: {e.message}", e.status_code) from e
+        except a.APIConnectionError as e:
+            raise ClaudeError("can't reach the Claude API") from e
+
+    def count_tokens(self, **kw) -> int:
+        return self._wrap(lambda: self.client.messages.count_tokens(**kw).input_tokens)
+
+    def create(self, **kw):
+        resp = self._wrap(lambda: self.client.messages.create(**kw))
+        text = next((b.text for b in resp.content if b.type == "text"), "")
+        return resp.stop_reason, text, _usage_total(resp.usage)
+
+
+class _HttpClaude:
+    """Fallback for boards where the SDK can't be installed (e.g. no pydantic-core
+    build for 32-bit ARM): the same Messages API requests over plain HTTPS."""
+
+    API = "https://api.anthropic.com"
+    VERSION = "2026-10-21"  # what the current SDK sends
+
+    def __init__(self, key):
+        self.key = key
+
+    def _post(self, path, body, timeout):
+        req = urllib.request.Request(self.API + path, data=json.dumps(body).encode(), method="POST")
+        req.add_header("x-api-key", self.key)
+        req.add_header("anthropic-version", self.VERSION)
+        req.add_header("content-type", "application/json")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            try:
+                msg = json.loads(e.read()).get("error", {}).get("message", "")
+            except (ValueError, AttributeError):
+                msg = ""
+            if e.code == 429:
+                raise ClaudeError("Claude API rate limit; try again later", 429) from e
+            raise ClaudeError(f"Claude API: {msg or e.reason} ({e.code})", e.code) from e
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            raise ClaudeError("can't reach the Claude API") from e
+
+    def count_tokens(self, **kw) -> int:
+        body = {k: kw[k] for k in ("model", "system", "messages")}
+        return int(self._post("/v1/messages/count_tokens", body, 30)["input_tokens"])
+
+    def create(self, **kw):
+        d = self._post("/v1/messages", kw, 180)
+        text = next((b.get("text", "") for b in d.get("content", []) if b.get("type") == "text"), "")
+        return d.get("stop_reason"), text, _usage_total(d.get("usage") or {})
+
+
+def _claude_client(key):
+    try:
+        return _SdkClaude(key)
+    except ImportError:
+        return _HttpClaude(key)
 
 
 def _anthropic_available() -> bool:

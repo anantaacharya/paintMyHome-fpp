@@ -408,5 +408,83 @@ def test_tool_installer_reports_progress_and_failure(monkeypatch):
     assert ran[0][:2] == ["apt-get", "install"] and "ffmpeg" in ran[0] and "python3-numpy" in ran[0]
     assert any("--break-system-packages" in a for a in ran)
     st = inst.status()
-    assert st["ok"] is False and "OpenAI-compatible" in st["log"]
+    # apt "worked" but the stubbed checks still say ffmpeg/numpy are missing -> problems
+    assert st["ok"] is False and "built-in connection" in st["log"]
     assert "problems" in events[-1]
+
+
+def test_pip_failure_on_arm_retries_with_piwheels_and_is_not_fatal(monkeypatch):
+    from pmh import tools
+    inst = tools.ToolInstaller(lambda k, m: None)
+    ran = []
+
+    def fake_cmd(args, timeout):
+        ran.append(args)
+        if "pip" in args:
+            inst._say("error: subprocess-exited-with-error (building pydantic-core needs Rust)")
+            return 1
+        return 0
+    monkeypatch.setattr(inst, "_cmd", fake_cmd)
+    monkeypatch.setattr(tools.platform, "machine", lambda: "armv7l")
+    monkeypatch.setattr(tools.shutil, "which", lambda n: "/usr/bin/ffmpeg")
+    monkeypatch.setattr(tools, "have_numpy", lambda: True)
+    monkeypatch.setattr(tools, "have_anthropic", lambda: False)
+    inst.start(want_ai=True)
+    for _ in range(50):
+        if not inst.running:
+            break
+        time.sleep(0.05)
+    pips = [a for a in ran if "pip" in a]
+    assert len(pips) == 2 and "https://www.piwheels.org/simple" in pips[1]
+    st = inst.status()
+    assert st["ok"] is True  # Claude still works without the library
+    assert "pydantic-core" in st["log"] and "built-in connection" in st["log"]
+
+
+@needs_ffmpeg
+def test_claude_without_sdk_uses_builtin_https(tmp_path, monkeypatch, analysis, layout):
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    seen = []
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen.append((self.path, dict(self.headers), body))
+            if self.path == "/v1/messages/count_tokens":
+                out = {"input_tokens": 2000}
+            else:
+                plan = {"mood": "glow", "sections": [{"section": i, "cues": [
+                    {"props": ["*"], "effect": "breathe", "c": "#ff0000", "c2": "#000000", "speed": 30, "size": 50,
+                     "react": "energy"}]} for i in range(4)]}
+                out = {"stop_reason": "end_turn", "content": [{"type": "text", "text": json.dumps(plan)}],
+                       "usage": {"input_tokens": 2000, "output_tokens": 700}}
+            b = json.dumps(out).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setattr(ai_mod._HttpClaude, "API", f"http://127.0.0.1:{srv.server_address[1]}")
+    monkeypatch.setitem(sys.modules, "anthropic", None)  # SDK not installed
+
+    s = Settings(str(tmp_path))
+    s.update({"ai_provider": "anthropic", "ai_song_tokens": 7000, "ai_nightly_tokens": 60000})
+    p = Planner(str(tmp_path), s)
+    p.set_key("sk-ant-test-key-abcdef")
+    assert isinstance(ai_mod._claude_client("k"), ai_mod._HttpClaude)
+    plan, used = p.plan("Song", analysis, layout)
+    srv.shutdown()
+    assert plan["mood"] == "glow" and used == 2700
+    (cpath, ch, cbody), (mpath, mh, mbody) = seen
+    assert cpath == "/v1/messages/count_tokens" and mpath == "/v1/messages"
+    hdr = {k.lower(): v for k, v in mh.items()}
+    assert hdr["x-api-key"] == "sk-ant-test-key-abcdef" and hdr["anthropic-version"] == "2026-10-21"
+    assert mbody["max_tokens"] == 7000 - 2000 and mbody["model"] == "claude-opus-5-5"
+    assert mbody["output_config"]["format"]["type"] == "json_schema"
+    assert not {"temperature", "top_p", "top_k", "fallbacks"} & set(mbody)
+    assert p.status()["used"] == 2700
